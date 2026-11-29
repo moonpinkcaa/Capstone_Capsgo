@@ -25,10 +25,28 @@ guruRouter.get('/profile', async (req: AuthRequest, res) => {
 guruRouter.get('/classes', async (req: AuthRequest, res) => {
   const classes = await prisma.schoolClass.findMany({
     where: { isActive: true, teachingAssignments: { some: { teacherUserId: req.user!.id } } },
-    include: { students: { where: { isActive: true }, orderBy: { fullName: 'asc' } } },
+    include: {
+      students: { where: { isActive: true }, orderBy: { fullName: 'asc' } },
+      teachingAssignments: { where: { teacherUserId: req.user!.id } },
+    },
     orderBy: [{ academicYear: 'desc' }, { className: 'asc' }],
   });
   res.json(classes);
+});
+
+guruRouter.post('/classes/:id/students', async (req: AuthRequest, res) => {
+  const classId = Number(req.params.id);
+  if (!Number.isInteger(classId) || classId < 1) return res.status(400).json({ error: 'ID kelas tidak valid.' });
+  const schema = z.object({ fullName: z.string().trim().min(1).max(150), studentNumber: z.string().trim().max(50).optional().nullable() });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: 'Nama siswa wajib diisi.' });
+  const schoolClass = await prisma.schoolClass.findFirst({
+    where: { id: classId, isActive: true, teachingAssignments: { some: { teacherUserId: req.user!.id } } },
+    select: { id: true },
+  });
+  if (!schoolClass) return res.status(403).json({ error: 'Anda hanya dapat menambahkan siswa ke kelas yang ditugaskan.' });
+  const student = await prisma.student.create({ data: { ...parsed.data, classId } });
+  res.status(201).json(student);
 });
 
 guruRouter.get('/attendance/class', async (req: AuthRequest, res) => {
@@ -87,7 +105,10 @@ guruRouter.put('/attendance', async (req: AuthRequest, res) => {
 guruRouter.get('/attendance/report', async (req: AuthRequest, res) => {
   const periodResult = z.enum(['daily', 'weekly', 'monthly']).safeParse(req.query.period);
   const dateResult = dateOnlySchema.safeParse(req.query.date);
-  if (!periodResult.success || !dateResult.success) return res.status(400).json({ error: 'Periode atau tanggal rekap tidak valid.' });
+  const classIdResult = req.query.classId === undefined || req.query.classId === 'all'
+    ? null
+    : z.coerce.number().int().positive().safeParse(req.query.classId);
+  if (!periodResult.success || !dateResult.success || (classIdResult !== null && !classIdResult.success)) return res.status(400).json({ error: 'Periode, tanggal, atau kelas rekap tidak valid.' });
   const reference = new Date(`${dateResult.data}T00:00:00.000Z`);
   let from = new Date(reference);
   let to = new Date(reference);
@@ -101,12 +122,21 @@ guruRouter.get('/attendance/report', async (req: AuthRequest, res) => {
     from = new Date(Date.UTC(reference.getUTCFullYear(), reference.getUTCMonth(), 1));
     to = new Date(Date.UTC(reference.getUTCFullYear(), reference.getUTCMonth() + 1, 1));
   }
-  const assignments = await prisma.teachingAssignment.findMany({ where: { teacherUserId: req.user!.id, schoolClass: { isActive: true } }, select: { classId: true } });
-  const classIds = [...new Set(assignments.map((assignment) => assignment.classId))];
+  const assignedClasses = await prisma.schoolClass.findMany({
+    where: { isActive: true, teachingAssignments: { some: { teacherUserId: req.user!.id } } },
+    select: { id: true, className: true, students: { where: { isActive: true }, select: { id: true, fullName: true, studentNumber: true } } },
+  });
+  const requestedClassId = classIdResult?.success ? classIdResult.data : null;
+  if (requestedClassId !== null && !assignedClasses.some((schoolClass) => schoolClass.id === requestedClassId)) {
+    return res.status(403).json({ error: 'Kelas tersebut tidak ada dalam penugasan Anda.' });
+  }
+  const reportClasses = requestedClassId === null ? assignedClasses : assignedClasses.filter((schoolClass) => schoolClass.id === requestedClassId);
+  const classIds = reportClasses.map((schoolClass) => schoolClass.id);
+  const students = reportClasses.flatMap((schoolClass) => schoolClass.students.map((student) => ({ ...student, classId: schoolClass.id, className: schoolClass.className })));
   const sessions = classIds.length ? await prisma.attendanceSession.findMany({
     where: { classId: { in: classIds }, attendanceDate: { gte: from, lt: to } },
-    include: { schoolClass: { select: { className: true } }, records: { select: { status: true } } },
+    include: { schoolClass: { select: { className: true } }, records: { select: { status: true, student: { select: { id: true, fullName: true, studentNumber: true } } } } },
     orderBy: [{ attendanceDate: 'asc' }, { sessionLabel: 'asc' }],
   }) : [];
-  res.json({ period: periodResult.data, from: from.toISOString().slice(0, 10), to: to.toISOString().slice(0, 10), sessions });
+  res.json({ period: periodResult.data, from: from.toISOString().slice(0, 10), to: to.toISOString().slice(0, 10), students, sessions });
 });
