@@ -1,7 +1,7 @@
 import { createContext, useContext, useState, useEffect, type ReactNode } from 'react';
 import api from './api';
 
-interface User { id: number; name: string; email: string; role: string; }
+interface User { id: number; name: string; email: string; role: string; teacherType?: 'wali_kelas' | 'guru_mapel'; }
 
 interface AuthContextType {
   user: User | null;

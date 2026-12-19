@@ -12,9 +12,29 @@ const dateOnlySchema = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
 guruRouter.get('/dashboard', async (req: AuthRequest, res) => {
   const user = await prisma.user.findUnique({
     where: { id: req.user!.id },
-    include: { teacherProfile: true },
+    select: { id: true, name: true, email: true, username: true, role: true, teacherType: true, teacherProfile: true },
   });
   res.json({ user });
+});
+
+guruRouter.get('/schedules', async (req: AuthRequest, res) => {
+  const userId = req.user!.id;
+  const schedules = await prisma.teacherSchedule.findMany({
+    where: {
+      OR: [
+        { teacherUserId: userId },
+        { substituteTeacherUserId: userId },
+        { scheduleType: 'meeting', targetAllTeachers: true },
+      ],
+    },
+    include: {
+      schoolClass: { select: { id: true, className: true, academicYear: true } },
+      teacher: { select: { id: true, name: true, username: true, teacherType: true } },
+      substituteTeacher: { select: { id: true, name: true, username: true, teacherType: true } },
+    },
+    orderBy: [{ dayOfWeek: 'asc' }, { startTime: 'asc' }, { id: 'asc' }],
+  });
+  res.json(schedules);
 });
 
 guruRouter.get('/profile', async (req: AuthRequest, res) => {
@@ -135,7 +155,7 @@ guruRouter.get('/attendance/report', async (req: AuthRequest, res) => {
   const students = reportClasses.flatMap((schoolClass) => schoolClass.students.map((student) => ({ ...student, classId: schoolClass.id, className: schoolClass.className })));
   const sessions = classIds.length ? await prisma.attendanceSession.findMany({
     where: { classId: { in: classIds }, attendanceDate: { gte: from, lt: to } },
-    include: { schoolClass: { select: { className: true } }, records: { select: { status: true, student: { select: { id: true, fullName: true, studentNumber: true } } } } },
+    include: { schoolClass: { select: { id: true, className: true } }, records: { select: { status: true, student: { select: { id: true, fullName: true, studentNumber: true } } } } },
     orderBy: [{ attendanceDate: 'asc' }, { sessionLabel: 'asc' }],
   }) : [];
   res.json({ period: periodResult.data, from: from.toISOString().slice(0, 10), to: to.toISOString().slice(0, 10), students, sessions });

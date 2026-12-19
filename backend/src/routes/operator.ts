@@ -68,13 +68,13 @@ operatorRouter.post('/uploads', async (req, res) => {
 // --- School Profile ---
 operatorRouter.get('/school-profile', async (_req, res) => {
   let profile = await prisma.schoolProfile.findFirst();
-  if (!profile) profile = await prisma.schoolProfile.create({ data: { schoolName: 'SDN 003 Samarinda' } });
+  if (!profile) profile = await prisma.schoolProfile.create({ data: { schoolName: 'SD 003 Loa Janan Ilir' } });
   res.json(profile);
 });
 
 operatorRouter.put('/school-profile', async (req: AuthRequest, res) => {
   let profile = await prisma.schoolProfile.findFirst();
-  if (!profile) profile = await prisma.schoolProfile.create({ data: { schoolName: 'SDN 003 Samarinda' } });
+  if (!profile) profile = await prisma.schoolProfile.create({ data: { schoolName: 'SD 003 Loa Janan Ilir' } });
   const updated = await prisma.schoolProfile.update({ where: { id: profile.id }, data: { ...req.body, updatedById: req.user!.id } });
   res.json(updated);
 });
@@ -190,7 +190,10 @@ operatorRouter.delete('/achievements/:id', async (req, res) => {
 // --- Kelas, siswa, dan penugasan Guru untuk absensi ---
 operatorRouter.get('/classes', async (_req, res) => {
   const classes = await prisma.schoolClass.findMany({
-    include: { students: { orderBy: { fullName: 'asc' } }, teachingAssignments: { include: { teacher: { select: { id: true, name: true, username: true } } } } },
+    include: {
+      students: { orderBy: { fullName: 'asc' } },
+      teachingAssignments: { include: { teacher: { select: { id: true, name: true, username: true, teacherType: true } } } },
+    },
     orderBy: [{ academicYear: 'desc' }, { className: 'asc' }],
   });
   res.json(classes);
@@ -224,25 +227,209 @@ operatorRouter.delete('/students/:id', async (req, res) => {
 operatorRouter.put('/classes/:id/teachers', async (req, res) => {
   const classId = Number(req.params.id);
   if (!Number.isInteger(classId) || classId < 1) return res.status(400).json({ error: 'ID kelas tidak valid.' });
-  const schema = z.object({ userIds: z.array(z.number().int()).max(100) });
+  const assignmentItemSchema = z.object({
+    userId: z.number().int().positive(),
+    assignmentRole: z.enum(['wali_kelas', 'guru_mapel']).optional(),
+    subjectName: z.string().trim().max(150).optional().nullable(),
+  });
+  const schema = z.union([
+    z.object({ assignments: z.array(assignmentItemSchema).max(100) }),
+    z.object({ userIds: z.array(z.number().int()).max(100) }),
+  ]);
   const parsed = schema.safeParse(req.body);
-  if (!parsed.success || new Set(parsed.data?.userIds).size !== parsed.data?.userIds.length) return res.status(400).json({ error: 'Daftar Guru tidak valid.' });
+  if (!parsed.success) return res.status(400).json({ error: 'Daftar Guru tidak valid.' });
+
+  const requestedAssignments = 'assignments' in parsed.data
+    ? parsed.data.assignments
+    : parsed.data.userIds.map((userId) => ({ userId, assignmentRole: undefined, subjectName: null }));
+
+  const userIds = requestedAssignments.map((item) => item.userId);
+  if (new Set(userIds).size !== userIds.length) return res.status(400).json({ error: 'Daftar Guru tidak boleh duplikat.' });
+
   const schoolClass = await prisma.schoolClass.findUnique({ where: { id: classId } });
   if (!schoolClass) return res.status(404).json({ error: 'Kelas tidak ditemukan.' });
-  const teachers = await prisma.user.findMany({ where: { id: { in: parsed.data.userIds }, role: 'guru', isActive: true }, select: { id: true } });
-  if (teachers.length !== parsed.data.userIds.length) return res.status(400).json({ error: 'Pastikan semua akun Guru aktif.' });
+
+  const teachers = await prisma.user.findMany({
+    where: { id: { in: userIds }, role: 'guru', isActive: true },
+    select: { id: true, teacherType: true },
+  });
+  if (teachers.length !== userIds.length) return res.status(400).json({ error: 'Pastikan semua akun Guru aktif.' });
+
+  const teacherById = new Map(teachers.map((teacher) => [teacher.id, teacher]));
   await prisma.$transaction(async (tx) => {
     await tx.teachingAssignment.deleteMany({ where: { classId, academicYear: schoolClass.academicYear } });
-    if (teachers.length) await tx.teachingAssignment.createMany({ data: teachers.map((teacher) => ({ teacherUserId: teacher.id, classId, academicYear: schoolClass.academicYear })) });
+    if (requestedAssignments.length) {
+      await tx.teachingAssignment.createMany({
+        data: requestedAssignments.map((item) => ({
+          teacherUserId: item.userId,
+          classId,
+          academicYear: schoolClass.academicYear,
+          assignmentRole: item.assignmentRole || teacherById.get(item.userId)!.teacherType,
+          subjectName: item.subjectName?.trim() || null,
+        })),
+      });
+    }
   });
   res.json({ message: 'Penugasan Guru diperbarui.' });
+});
+
+// --- Jadwal Mengajar, Rapat Guru, dan Penggantian Guru ---
+const weekDays = ['Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu'] as const;
+const timePattern = /^([01]\d|2[0-3]):[0-5]\d$/;
+const schedulePayloadSchema = z.object({
+  scheduleType: z.enum(['teaching', 'meeting']),
+  dayOfWeek: z.enum(weekDays),
+  scheduleDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional().nullable().or(z.literal('')),
+  startTime: z.string().regex(timePattern, 'Format jam mulai harus HH:MM'),
+  endTime: z.string().regex(timePattern, 'Format jam selesai harus HH:MM'),
+  title: z.string().trim().min(1, 'Judul/mata pelajaran wajib diisi.').max(150),
+  room: z.string().trim().max(100).optional().nullable(),
+  classId: z.preprocess((v) => v === '' || v === null || v === undefined ? null : Number(v), z.number().int().positive().nullable().optional()),
+  teacherUserId: z.preprocess((v) => v === '' || v === null || v === undefined ? null : Number(v), z.number().int().positive().nullable().optional()),
+  targetAllTeachers: z.boolean().optional(),
+  isTeacherAbsent: z.boolean().optional(),
+  substituteTeacherUserId: z.preprocess((v) => v === '' || v === null || v === undefined ? null : Number(v), z.number().int().positive().nullable().optional()),
+  substitutionNote: z.string().trim().max(255).optional().nullable(),
+  notes: z.string().trim().max(2000).optional().nullable(),
+});
+
+const scheduleInclude = {
+  schoolClass: { select: { id: true, className: true, academicYear: true } },
+  teacher: { select: { id: true, name: true, username: true, teacherType: true } },
+  substituteTeacher: { select: { id: true, name: true, username: true, teacherType: true } },
+};
+
+async function validateScheduleData(raw: unknown) {
+  const parsed = schedulePayloadSchema.safeParse(raw);
+  if (!parsed.success) return { error: parsed.error.issues[0]?.message || 'Data jadwal tidak valid.' };
+  const data = parsed.data;
+  if (data.endTime <= data.startTime) return { error: 'Jam selesai harus lebih akhir dari jam mulai.' };
+
+  const targetAllTeachers = data.scheduleType === 'meeting' ? (data.targetAllTeachers ?? true) : false;
+  if (data.scheduleType === 'teaching' && !data.teacherUserId) {
+    return { error: 'Pilih guru pengajar untuk jadwal mengajar.' };
+  }
+  if (data.scheduleType === 'meeting' && !targetAllTeachers && !data.teacherUserId) {
+    return { error: 'Pilih guru peserta atau tandai untuk semua guru.' };
+  }
+
+  if (data.classId) {
+    const schoolClass = await prisma.schoolClass.findUnique({ where: { id: data.classId }, select: { id: true } });
+    if (!schoolClass) return { error: 'Kelas yang dipilih tidak ditemukan.' };
+  }
+  if (data.teacherUserId) {
+    const teacher = await prisma.user.findFirst({ where: { id: data.teacherUserId, role: 'guru', isActive: true }, select: { id: true } });
+    if (!teacher) return { error: 'Guru utama harus merupakan akun Guru yang aktif.' };
+  }
+
+  const isTeacherAbsent = Boolean(data.isTeacherAbsent || data.substituteTeacherUserId);
+  if (data.substituteTeacherUserId) {
+    if (data.substituteTeacherUserId === data.teacherUserId) {
+      return { error: 'Guru pengganti harus berbeda dengan guru utama.' };
+    }
+    const substitute = await prisma.user.findFirst({ where: { id: data.substituteTeacherUserId, role: 'guru', isActive: true }, select: { id: true } });
+    if (!substitute) return { error: 'Guru pengganti harus merupakan akun Guru yang aktif.' };
+  }
+
+  return {
+    data: {
+      scheduleType: data.scheduleType,
+      dayOfWeek: data.dayOfWeek,
+      scheduleDate: data.scheduleDate ? new Date(`${data.scheduleDate}T00:00:00.000Z`) : null,
+      startTime: data.startTime,
+      endTime: data.endTime,
+      title: data.title,
+      room: data.room?.trim() || null,
+      classId: data.scheduleType === 'teaching' ? (data.classId ?? null) : null,
+      teacherUserId: data.teacherUserId ?? null,
+      targetAllTeachers,
+      isTeacherAbsent: data.scheduleType === 'teaching' ? isTeacherAbsent : false,
+      substituteTeacherUserId: data.scheduleType === 'teaching' && isTeacherAbsent ? (data.substituteTeacherUserId ?? null) : null,
+      substitutionNote: data.scheduleType === 'teaching' && isTeacherAbsent ? (data.substitutionNote?.trim() || null) : null,
+      notes: data.notes?.trim() || null,
+    },
+  };
+}
+
+operatorRouter.get('/schedules', async (req, res) => {
+  const day = typeof req.query.dayOfWeek === 'string' && weekDays.includes(req.query.dayOfWeek as any)
+    ? (req.query.dayOfWeek as typeof weekDays[number])
+    : undefined;
+  const type = req.query.scheduleType === 'teaching' || req.query.scheduleType === 'meeting'
+    ? req.query.scheduleType
+    : undefined;
+  const schedules = await prisma.teacherSchedule.findMany({
+    where: { ...(day ? { dayOfWeek: day } : {}), ...(type ? { scheduleType: type } : {}) },
+    include: scheduleInclude,
+    orderBy: [{ dayOfWeek: 'asc' }, { startTime: 'asc' }, { id: 'asc' }],
+  });
+  res.json(schedules);
+});
+
+operatorRouter.post('/schedules', async (req, res) => {
+  const validated = await validateScheduleData(req.body);
+  if ('error' in validated) return res.status(400).json({ error: validated.error });
+  const created = await prisma.teacherSchedule.create({ data: validated.data, include: scheduleInclude });
+  res.status(201).json(created);
+});
+
+operatorRouter.put('/schedules/:id', async (req, res) => {
+  const id = Number(req.params.id);
+  if (!Number.isInteger(id) || id < 1) return res.status(400).json({ error: 'ID jadwal tidak valid.' });
+  const validated = await validateScheduleData(req.body);
+  if ('error' in validated) return res.status(400).json({ error: validated.error });
+  const updated = await prisma.teacherSchedule.update({ where: { id }, data: validated.data, include: scheduleInclude });
+  res.json(updated);
+});
+
+operatorRouter.patch('/schedules/:id/substitute', async (req, res) => {
+  const id = Number(req.params.id);
+  if (!Number.isInteger(id) || id < 1) return res.status(400).json({ error: 'ID jadwal tidak valid.' });
+  const schema = z.object({
+    isTeacherAbsent: z.boolean(),
+    substituteTeacherUserId: z.preprocess((v) => v === '' || v === null || v === undefined ? null : Number(v), z.number().int().positive().nullable().optional()),
+    substitutionNote: z.string().trim().max(255).optional().nullable(),
+  });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: 'Data penggantian guru tidak valid.' });
+
+  const existing = await prisma.teacherSchedule.findUnique({ where: { id } });
+  if (!existing) return res.status(404).json({ error: 'Jadwal tidak ditemukan.' });
+  if (existing.scheduleType !== 'teaching') return res.status(400).json({ error: 'Penggantian guru hanya berlaku untuk jadwal mengajar.' });
+
+  const { isTeacherAbsent, substituteTeacherUserId, substitutionNote } = parsed.data;
+  if (isTeacherAbsent && substituteTeacherUserId) {
+    if (substituteTeacherUserId === existing.teacherUserId) {
+      return res.status(400).json({ error: 'Guru pengganti harus berbeda dengan guru utama.' });
+    }
+    const substitute = await prisma.user.findFirst({ where: { id: substituteTeacherUserId, role: 'guru', isActive: true }, select: { id: true } });
+    if (!substitute) return res.status(400).json({ error: 'Guru pengganti harus merupakan akun Guru yang aktif.' });
+  }
+
+  const updated = await prisma.teacherSchedule.update({
+    where: { id },
+    data: {
+      isTeacherAbsent,
+      substituteTeacherUserId: isTeacherAbsent ? (substituteTeacherUserId ?? null) : null,
+      substitutionNote: isTeacherAbsent ? (substitutionNote?.trim() || null) : null,
+    },
+    include: scheduleInclude,
+  });
+  res.json(updated);
+});
+
+operatorRouter.delete('/schedules/:id', async (req, res) => {
+  const id = Number(req.params.id);
+  if (!Number.isInteger(id) || id < 1) return res.status(400).json({ error: 'ID jadwal tidak valid.' });
+  await prisma.teacherSchedule.delete({ where: { id } });
+  res.json({ message: 'Jadwal berhasil dihapus.' });
 });
 
 // --- User Management ---
 operatorRouter.get('/users', async (_req, res) => {
   const users = await prisma.user.findMany({
     where: { role: 'guru' },
-    select: { id: true, name: true, email: true, username: true, isActive: true, lastLoginAt: true, createdAt: true },
+    select: { id: true, name: true, email: true, username: true, teacherType: true, isActive: true, lastLoginAt: true, createdAt: true },
     orderBy: { createdAt: 'desc' },
   });
   res.json(users);
@@ -254,13 +441,14 @@ operatorRouter.post('/users', async (req, res) => {
     email: z.string().email().max(100),
     username: z.string().min(3).max(50),
     password: z.string().min(6),
+    teacherType: z.enum(['wali_kelas', 'guru_mapel']).default('wali_kelas'),
   });
   try {
     const data = schema.parse(req.body);
     const hashed = await bcrypt.hash(data.password, 10);
     const user = await prisma.user.create({
       data: { ...data, password: hashed, role: 'guru' },
-      select: { id: true, name: true, email: true, username: true, role: true },
+      select: { id: true, name: true, email: true, username: true, role: true, teacherType: true },
     });
     res.status(201).json(user);
   } catch (err) {
@@ -274,6 +462,23 @@ operatorRouter.post('/users', async (req, res) => {
     }
     throw err;
   }
+});
+
+operatorRouter.patch('/users/:id/teacher-type', async (req, res) => {
+  const id = Number(req.params.id);
+  if (!Number.isInteger(id) || id < 1) return res.status(400).json({ error: 'ID akun tidak valid.' });
+  const schema = z.object({ teacherType: z.enum(['wali_kelas', 'guru_mapel']) });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: 'Jenis guru tidak valid.' });
+  const user = await prisma.user.findFirst({ where: { id, role: 'guru' }, select: { id: true } });
+  if (!user) return res.status(404).json({ error: 'Akun Guru tidak ditemukan.' });
+  const updated = await prisma.user.update({
+    where: { id },
+    data: { teacherType: parsed.data.teacherType },
+    select: { id: true, name: true, teacherType: true },
+  });
+  await prisma.teacherProfile.updateMany({ where: { userId: id }, data: { teacherType: parsed.data.teacherType } });
+  res.json(updated);
 });
 
 operatorRouter.patch('/users/:id/toggle', async (req, res) => {

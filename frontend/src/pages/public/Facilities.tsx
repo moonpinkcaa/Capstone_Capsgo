@@ -17,10 +17,6 @@ const localFacilities: Facility[] = [
   { id: 'wudhu-putra', name: 'Tempat Wudu Putra', category: 'Keagamaan', description: 'Fasilitas tempat wudu untuk siswa dan warga sekolah.', imagePath: '/fasilitas%20sekolah/wuduh%20_cowo.jpg' },
 ];
 
-function Icon({ name, className = '' }: { name: string; className?: string }) {
-  return <span className={`material-symbols-outlined ${className}`}>{name}</span>;
-}
-
 export default function Facilities() {
   const [items, setItems] = useState<Facility[]>(localFacilities);
 
@@ -36,20 +32,20 @@ export default function Facilities() {
   }, []);
 
   return (
-    <div className="min-h-screen bg-[#fbfaf6] text-[#17201d]">
-      <section className="bg-[#173d32] px-5 py-16 text-white sm:px-8 sm:py-20">
+    <div className="min-h-screen bg-[#fbfaf6] text-[#0f172a]">
+      <section className="bg-[#1e40af] px-5 py-16 text-white sm:px-8 sm:py-20">
         <div className="mx-auto max-w-6xl">
           <span className="text-xs font-bold uppercase tracking-[.2em] text-[#ffcf70]">Lingkungan sekolah</span>
           <h1 className="mt-3 font-display text-4xl font-extrabold sm:text-5xl">Fasilitas Sekolah</h1>
-          <p className="mt-4 max-w-2xl text-sm leading-7 text-[#c9d8ce]">Berbagai fasilitas yang mendukung kegiatan belajar, kesehatan, olahraga, dan kenyamanan warga sekolah.</p>
+          <p className="mt-4 max-w-2xl text-sm leading-7 text-blue-100">Berbagai fasilitas yang mendukung kegiatan belajar, kesehatan, olahraga, dan kenyamanan warga sekolah.</p>
         </div>
       </section>
 
       <main className="mx-auto max-w-6xl px-5 py-12 sm:px-8 sm:py-16">
         <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3">
-          {items.map((facility) => <article key={facility.id} className="group overflow-hidden border border-[#dfe6df] bg-white shadow-sm transition hover:-translate-y-1 hover:shadow-lg">
-            <div className="relative aspect-[4/3] overflow-hidden bg-[#e8eee8]"><img src={facility.imagePath || '/logo-sekolah.png'} alt={facility.name} loading="lazy" className="h-full w-full object-cover transition duration-500 group-hover:scale-105" /><span className="absolute bottom-3 left-3 bg-[#173d32] px-3 py-1 text-[11px] font-bold text-white">{facility.category || 'Fasilitas sekolah'}</span></div>
-            <div className="p-5"><h2 className="font-display text-lg font-bold text-[#173d32]">{facility.name}</h2>{facility.description && <p className="mt-2 text-sm leading-6 text-[#68736d]">{facility.description}</p>}<span className="mt-4 inline-flex items-center gap-1 text-xs font-bold text-[#a66b05]">Fasilitas sekolah <Icon name="arrow_forward" className="text-base" /></span></div>
+          {items.map((facility) => <article key={facility.id} className="group overflow-hidden border border-[#cbd5e1] bg-white shadow-sm transition hover:-translate-y-1 hover:shadow-lg">
+            <div className="relative aspect-[4/3] overflow-hidden bg-[#dbeafe]"><img src={facility.imagePath || '/logo-sekolah.png'} alt={facility.name} loading="lazy" className="h-full w-full object-cover transition duration-500 group-hover:scale-105" /><span className="absolute bottom-3 left-3 bg-[#2563eb] px-3 py-1 text-[11px] font-bold text-white">{facility.category || 'Fasilitas sekolah'}</span></div>
+            <div className="p-5"><h2 className="font-display text-lg font-bold text-[#1e3a8a]">{facility.name}</h2>{facility.description && <p className="mt-2 text-sm leading-6 text-[#64748b]">{facility.description}</p>}<span className="mt-4 inline-block text-xs font-bold text-[#a66b05]">Fasilitas sekolah</span></div>
           </article>)}
         </div>
       </main>

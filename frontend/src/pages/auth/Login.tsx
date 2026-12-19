@@ -1,10 +1,26 @@
-import { useState, type FormEvent } from 'react';
+import { useState, useEffect, type FormEvent } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useAuth } from '../../lib/auth';
 
 function Icon({ name, className = '' }: { name: string; className?: string }) {
   return <span className={`material-symbols-outlined ${className}`}>{name}</span>;
 }
+
+/* ── config per role (blue only) ── */
+const ROLE_CONFIG = {
+  guru: {
+    bg: '/bg_halamanawal/guru.jpeg',
+    headline: 'Mendidik hari ini,\nmenginspirasi masa depan.',
+    subtitle: 'Masuk dan kelola kelas Anda.',
+  },
+  operator: {
+    bg: '/bg_halamanawal/sekolah.jpeg',
+    headline: 'Satu pintu untuk\nmengelola sekolah.',
+    subtitle: 'Masuk ke panel administrasi.',
+  },
+};
+
+const ACCENT = '#2563eb';
 
 export default function Login() {
   const [login, setLogin] = useState('');
@@ -13,8 +29,23 @@ export default function Login() {
   const [selectedRole, setSelectedRole] = useState<'guru' | 'operator'>('guru');
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
+  const [mounted, setMounted] = useState(false);
   const { login: doLogin, logout } = useAuth();
   const navigate = useNavigate();
+  const cfg = ROLE_CONFIG[selectedRole];
+
+  useEffect(() => {
+    const t = setTimeout(() => setMounted(true), 50);
+    return () => clearTimeout(t);
+  }, []);
+
+  /* preload images */
+  useEffect(() => {
+    Object.values(ROLE_CONFIG).forEach((c) => {
+      const img = new Image();
+      img.src = c.bg;
+    });
+  }, []);
 
   const handleSubmit = async (event: FormEvent) => {
     event.preventDefault();
@@ -38,87 +69,243 @@ export default function Login() {
   };
 
   return (
-    <main className="relative flex min-h-dvh overflow-hidden bg-[#f8f9fa] text-[#333]">
-      <div className="pointer-events-none absolute -left-32 -top-32 h-96 w-96 rounded-full bg-[#dbeafe] blur-3xl" />
-      <div className="pointer-events-none absolute -bottom-40 -right-20 h-96 w-96 rounded-full bg-[#f3e8ff] blur-3xl" />
+    <main className="relative flex min-h-dvh">
+      {/* ═══════════ FULL-SCREEN BACKGROUND (behind everything) ═══════════ */}
+      <div className="pointer-events-none absolute inset-0 bg-[#0f172a]" />
 
-      <section className="relative hidden w-1/2 overflow-hidden bg-gradient-to-br from-[#0f172a] to-[#1e293b] bg-cover bg-center p-10 text-white lg:flex lg:h-dvh lg:flex-col lg:justify-between xl:p-16"
-        style={{ backgroundImage: "linear-gradient(135deg, rgba(15, 23, 42, 0.94), rgba(30, 41, 59, 0.86), rgba(0, 74, 49, 0.91)), url('/bg_halamanawal/sekolah.jpeg')" }}
-      >
-        <div className="pointer-events-none absolute -right-32 top-20 h-96 w-96 rounded-full bg-[#f56542]/20 blur-3xl" />
-        <div className="relative">
-          <Link to="/" className="inline-flex items-center gap-3">
-            <img src="/logo-sekolah.png" alt="Logo SDN 003 Loa Janan Ilir" className="h-20 w-20 object-contain" />
-            <span>
-              <span className="block font-display text-xl font-bold leading-none">SDN 003</span>
-              <span className="mt-1 block text-sm text-[#9f7aea]">Samarinda</span>
+      {/* Guru bg layer */}
+      <div
+        className="pointer-events-none absolute inset-0 bg-cover bg-center transition-opacity duration-700 ease-in-out"
+        style={{
+          backgroundImage: `url('${ROLE_CONFIG.guru.bg}')`,
+          opacity: selectedRole === 'guru' ? 1 : 0,
+        }}
+      />
+      {/* Operator bg layer */}
+      <div
+        className="pointer-events-none absolute inset-0 bg-cover bg-center transition-opacity duration-700 ease-in-out"
+        style={{
+          backgroundImage: `url('${ROLE_CONFIG.operator.bg}')`,
+          opacity: selectedRole === 'operator' ? 1 : 0,
+        }}
+      />
+
+      {/* Dark overlay for the whole page */}
+      <div className="pointer-events-none absolute inset-0 bg-gradient-to-r from-[#0f172a]/85 via-[#0f172a]/65 to-[#0f172a]/40 transition-all duration-700" />
+
+      {/* ═══════════ LEFT PANEL — centered logo & text overlay ═══════════ */}
+      <section className="relative hidden w-[55%] lg:flex lg:flex-col lg:items-center lg:justify-center lg:p-10 xl:p-14">
+        <div
+          className="flex max-w-xl flex-col items-center text-center"
+          style={{
+            opacity: mounted ? 1 : 0,
+            transform: mounted ? 'translateY(0)' : 'translateY(16px)',
+            transition: 'all 0.6s cubic-bezier(.16,1,.3,1) 0.1s',
+          }}
+        >
+          {/* Centered & larger Logo */}
+          <Link to="/" className="group flex flex-col items-center">
+            <img
+              src="/logo-sekolah.png"
+              alt="Logo SDN 003"
+              className="h-28 w-28 object-contain drop-shadow-[0_10px_25px_rgba(0,0,0,0.45)] transition-transform duration-300 group-hover:scale-105 xl:h-32 xl:w-32"
+            />
+            <span className="mt-3 block font-display text-2xl font-extrabold tracking-tight text-white">
+              SD 003 Loa Janan Ilir
             </span>
           </Link>
-        </div>
 
-        <div className="relative max-w-xl">
-          <h1 className="font-display text-5xl font-extrabold leading-tight xl:text-6xl">Satu pintu untuk melayani dan mengelola sekolah.</h1>
-          <p className="mt-3 text-sm leading-6 text-white/75">Platform integrasi untuk pendidikan, administrasi, dan layanan sekolah.</p>
+          {/* Headline raised up closer to center under the logo */}
+          <div className="mt-7">
+            <h1
+              className="font-display text-4xl font-extrabold leading-[1.15] text-white transition-all duration-500 xl:text-5xl"
+              style={{ whiteSpace: 'pre-line' }}
+            >
+              {cfg.headline}
+            </h1>
+            <p className="mt-3 text-base leading-relaxed text-blue-100/80 transition-all duration-500">
+              {cfg.subtitle}
+            </p>
+          </div>
         </div>
       </section>
 
-      <section className="relative flex w-full items-center justify-center px-4 py-6 sm:px-8 lg:h-dvh lg:w-1/2 lg:px-12 lg:py-6 xl:px-16">
-        <div className="w-full max-w-md">
-          <div className="rounded-3xl border border-[#e5e7eb] bg-white p-5 shadow-[0_20px_70px_rgba(0,0,0,0.12)] sm:p-7">
-            <div className="mb-5">
-              <div className="mb-4 flex h-12 w-12 items-center justify-center rounded-2xl bg-[#dbeafe] text-[#0f172a]">
-                <Icon name="lock_open" className="text-2xl" />
-              </div>
-              <span className="text-xs font-bold uppercase tracking-[0.16em] text-[#2563eb]">Akses Internal</span>
-              <h2 className="mt-1.5 font-display text-2xl font-bold text-[#0f172a]">Selamat datang kembali</h2>
-              <p className="mt-1.5 text-sm leading-5 text-[#64748b]">Masuk ke portal Guru atau Operator.</p>
+      {/* ═══════════ RIGHT PANEL — form card ═══════════ */}
+      <section className="relative flex w-full items-center justify-center px-5 py-8 sm:px-8 lg:w-[45%] lg:px-12 xl:px-20">
+        <div
+          className="relative w-full max-w-[420px]"
+          style={{
+            opacity: mounted ? 1 : 0,
+            transform: mounted ? 'translateY(0)' : 'translateY(20px)',
+            transition: 'all 0.6s cubic-bezier(.16,1,.3,1) 0.15s',
+          }}
+        >
+          {/* Mobile centered & larger logo */}
+          <Link to="/" className="mb-7 flex flex-col items-center text-center lg:hidden">
+            <img src="/logo-sekolah.png" alt="Logo SDN 003" className="h-20 w-20 object-contain drop-shadow-lg" />
+            <span className="mt-2 block font-display text-lg font-bold text-white">SD 003 Loa Janan Ilir</span>
+          </Link>
+
+          {/* Card */}
+          <div className="rounded-3xl border border-white/10 bg-white/95 p-6 shadow-[0_24px_64px_rgba(0,0,0,0.25)] backdrop-blur-md sm:p-8">
+            {/* Header */}
+            <div className="mb-6">
+              <h2 className="font-display text-[1.65rem] font-bold text-[#1e293b]">
+                Masuk ke akun Anda
+              </h2>
+              <p className="mt-1.5 text-sm text-[#94a3b8]">
+                Pilih tipe akun dan masukkan kredensial Anda.
+              </p>
             </div>
 
-            <div className="mb-5 grid grid-cols-2 gap-2 rounded-xl bg-[#f1f5f9] p-1 text-center text-xs font-semibold text-[#64748b]">
-              <button type="button" onClick={() => setSelectedRole('guru')} className={`rounded-lg px-3 py-2.5 transition ${selectedRole === 'guru' ? 'bg-white text-[#0f172a] shadow-sm' : 'hover:bg-white/60'}`}>
-                <Icon name="school" className="mr-1 align-middle text-base" /> Guru
+            {/* ── ROLE TAB SWITCHER ── */}
+            <div className="relative mb-6 grid grid-cols-2 gap-0 rounded-2xl bg-[#f1f5f9] p-1.5 text-center text-sm font-semibold">
+              {/* Sliding indicator */}
+              <div
+                className="pointer-events-none absolute top-1.5 h-[calc(100%-12px)] w-[calc(50%-6px)] rounded-xl shadow-sm transition-all duration-500 ease-[cubic-bezier(.16,1,.3,1)]"
+                style={{
+                  left: selectedRole === 'guru' ? '6px' : 'calc(50% + 0px)',
+                  backgroundColor: '#fff',
+                  boxShadow: '0 2px 8px rgba(0,0,0,0.08)',
+                }}
+              />
+
+              <button
+                type="button"
+                onClick={() => { setSelectedRole('guru'); setError(''); }}
+                className="relative z-10 flex items-center justify-center gap-2 rounded-xl px-3 py-2.5 transition-colors duration-300"
+                style={{ color: selectedRole === 'guru' ? ACCENT : '#94a3b8' }}
+              >
+                <Icon name="school" className="text-lg" />
+                <span>Guru</span>
               </button>
-              <button type="button" onClick={() => setSelectedRole('operator')} className={`rounded-lg px-3 py-2.5 transition ${selectedRole === 'operator' ? 'bg-white text-[#0f172a] shadow-sm' : 'hover:bg-white/60'}`}>
-                <Icon name="admin_panel_settings" className="mr-1 align-middle text-base" /> Operator
+
+              <button
+                type="button"
+                onClick={() => { setSelectedRole('operator'); setError(''); }}
+                className="relative z-10 flex items-center justify-center gap-2 rounded-xl px-3 py-2.5 transition-colors duration-300"
+                style={{ color: selectedRole === 'operator' ? ACCENT : '#94a3b8' }}
+              >
+                <Icon name="admin_panel_settings" className="text-lg" />
+                <span>Operator</span>
               </button>
             </div>
 
+            {/* ── FORM ── */}
             <form onSubmit={handleSubmit} className="space-y-4">
               {error && (
-                <div role="alert" className="flex items-start gap-3 rounded-xl border border-[#f8d7da] bg-[#fff3f1] p-3.5 text-sm text-[#721c24]">
-                  <Icon name="error" className="shrink-0 text-xl" />
+                <div
+                  role="alert"
+                  className="flex items-start gap-3 rounded-xl border border-red-200 bg-red-50 p-3.5 text-sm text-red-700"
+                  style={{ animation: 'loginShake 0.4s ease-in-out' }}
+                >
+                  <Icon name="error" className="shrink-0 text-xl text-red-400" />
                   <span>{error}</span>
                 </div>
               )}
 
+              {/* Email / Username */}
               <div>
-                <label htmlFor="login" className="mb-2 block text-sm font-semibold text-[#0f172a]">Email atau username</label>
+                <label htmlFor="login" className="mb-2 block text-sm font-semibold text-[#334155]">
+                  Email atau username
+                </label>
                 <div className="relative">
-                  <Icon name="person" className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-xl text-[#94a3b8]" />
-                  <input id="login" type="text" value={login} onChange={(event) => setLogin(event.target.value)} required autoFocus autoComplete="username" placeholder="Email atau username" className="w-full rounded-xl border border-[#cbd5e1] bg-[#f8fafc] py-3 pl-11 pr-4 text-sm outline-none transition placeholder:text-[#94a3b8] focus:border-[#2563eb] focus:ring-4 focus:ring-[#dbeafe]" />
+                  <Icon name="mail" className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-xl text-[#94a3b8]" />
+                  <input
+                    id="login"
+                    type="text"
+                    value={login}
+                    onChange={(e) => setLogin(e.target.value)}
+                    required
+                    autoFocus
+                    autoComplete="username"
+                    placeholder="Masukkan email atau username"
+                    className="w-full rounded-xl border border-[#e2e8f0] bg-[#f8fafc] py-3 pl-12 pr-4 text-sm text-[#1e293b] outline-none transition-all duration-200 placeholder:text-[#94a3b8] focus:border-[#2563eb] focus:bg-white focus:ring-2 focus:ring-[#dbeafe]"
+                  />
                 </div>
               </div>
 
+              {/* Password */}
               <div>
-                <div className="mb-2 flex items-center justify-between"><label htmlFor="password" className="block text-sm font-semibold text-[#0f172a]">Kata sandi</label><span className="text-xs text-[#94a3b8]">Gunakan akun dari Operator</span></div>
+                <div className="mb-2 flex items-center justify-between">
+                  <label htmlFor="password" className="block text-sm font-semibold text-[#334155]">
+                    Kata sandi
+                  </label>
+                  <span className="text-xs text-[#94a3b8]">Dari Operator</span>
+                </div>
                 <div className="relative">
-                  <Icon name="lock" className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-xl text-[#94a3b8]" />
-                  <input id="password" type={showPassword ? 'text' : 'password'} value={password} onChange={(event) => setPassword(event.target.value)} required autoComplete="current-password" placeholder="Kata sandi" className="w-full rounded-xl border border-[#cbd5e1] bg-[#f8fafc] py-3 pl-11 pr-12 text-sm outline-none transition placeholder:text-[#94a3b8] focus:border-[#2563eb] focus:ring-4 focus:ring-[#dbeafe]" />
-                  <button type="button" aria-label={showPassword ? 'Sembunyikan kata sandi' : 'Tampilkan kata sandi'} onClick={() => setShowPassword(!showPassword)} className="absolute right-3 top-1/2 -translate-y-1/2 text-[#94a3b8] transition hover:text-[#2563eb]"><Icon name={showPassword ? 'visibility_off' : 'visibility'} className="text-xl" /></button>
+                  <Icon name="lock" className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-xl text-[#94a3b8]" />
+                  <input
+                    id="password"
+                    type={showPassword ? 'text' : 'password'}
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    required
+                    autoComplete="current-password"
+                    placeholder="Masukkan kata sandi"
+                    className="w-full rounded-xl border border-[#e2e8f0] bg-[#f8fafc] py-3 pl-12 pr-12 text-sm text-[#1e293b] outline-none transition-all duration-200 placeholder:text-[#94a3b8] focus:border-[#2563eb] focus:bg-white focus:ring-2 focus:ring-[#dbeafe]"
+                  />
+                  <button
+                    type="button"
+                    aria-label={showPassword ? 'Sembunyikan kata sandi' : 'Tampilkan kata sandi'}
+                    onClick={() => setShowPassword(!showPassword)}
+                    className="absolute right-3.5 top-1/2 -translate-y-1/2 text-[#94a3b8] transition hover:text-[#2563eb]"
+                  >
+                    <Icon name={showPassword ? 'visibility_off' : 'visibility'} className="text-xl" />
+                  </button>
                 </div>
               </div>
 
-              <button type="submit" disabled={loading} className="group flex w-full items-center justify-center gap-2 rounded-xl bg-[#0f172a] py-3 text-sm font-bold text-white shadow-sm transition hover:bg-[#1e293b] disabled:cursor-not-allowed disabled:opacity-60">
-                {loading ? <><Icon name="progress_activity" className="animate-spin text-xl" /> Memverifikasi...</> : <><Icon name="person" className="text-xl text-[#dbeafe] transition-transform duration-200 group-hover:scale-110" /> Masuk ke Portal</>}
+              {/* Submit Button — always blue */}
+              <button
+                type="submit"
+                disabled={loading}
+                className="group relative mt-1 flex w-full items-center justify-center gap-2.5 overflow-hidden rounded-xl bg-[#2563eb] py-3.5 text-sm font-bold text-white shadow-md transition-all duration-300 hover:bg-[#1d4ed8] hover:shadow-lg disabled:cursor-not-allowed disabled:opacity-60"
+              >
+                {/* Shine effect */}
+                <span className="pointer-events-none absolute inset-0 -translate-x-full bg-gradient-to-r from-transparent via-white/20 to-transparent transition-transform duration-700 group-hover:translate-x-full" />
+
+                {loading ? (
+                  <>
+                    <Icon name="progress_activity" className="animate-spin text-xl" />
+                    Memverifikasi...
+                  </>
+                ) : (
+                  'Masuk'
+                )}
               </button>
             </form>
 
-            <div className="mt-5 flex items-center gap-3 border-t border-[#e2e8f0] pt-4 text-xs text-[#64748b]"><Icon name="info" className="text-lg text-[#2563eb]" /><span>Akun dikelola oleh Operator sekolah.</span></div>
+            {/* Footer */}
+            <div className="mt-5 flex items-center justify-center gap-2 border-t border-[#f1f5f9] pt-4 text-xs text-[#94a3b8]">
+              <Icon name="info" className="text-base text-[#2563eb]" />
+              <span>Akun dikelola oleh Operator sekolah.</span>
+            </div>
           </div>
 
-          <div className="mt-4 text-center"><Link to="/" className="inline-flex items-center gap-1.5 text-sm font-semibold text-[#64748b] transition hover:text-[#2563eb]"><Icon name="arrow_back" className="text-lg" /> Kembali ke halaman utama</Link></div>
+          {/* Back to home */}
+          <div className="mt-5 text-center">
+            <Link
+              to="/"
+              className="inline-flex items-center gap-1.5 text-sm font-semibold text-white/70 transition hover:text-white"
+            >
+              <Icon name="arrow_back" className="text-lg" />
+              Kembali ke halaman utama
+            </Link>
+          </div>
         </div>
       </section>
+
+      {/* Inline keyframes */}
+      <style>{`
+        @keyframes loginShake {
+          0%, 100% { transform: translateX(0); }
+          20% { transform: translateX(-6px); }
+          40% { transform: translateX(6px); }
+          60% { transform: translateX(-4px); }
+          80% { transform: translateX(4px); }
+        }
+      `}</style>
     </main>
   );
 }

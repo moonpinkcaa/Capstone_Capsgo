@@ -12,17 +12,20 @@ model User {
   email        String    @unique @db.VarChar(100)
   username     String    @unique @db.VarChar(50)
   password     String    @db.VarChar(255)
-  role         Role      @default(guru)
-  isActive     Boolean   @default(true) @map("is_active")
-  lastLoginAt  DateTime? @map("last_login_at")
-  createdAt    DateTime  @default(now()) @map("created_at")
-  updatedAt    DateTime  @updatedAt @map("updated_at")
+  role         Role        @default(guru)
+  teacherType  TeacherType @default(wali_kelas) @map("teacher_type")
+  isActive     Boolean     @default(true) @map("is_active")
+  lastLoginAt  DateTime?   @map("last_login_at")
+  createdAt    DateTime    @default(now()) @map("created_at")
+  updatedAt    DateTime    @updatedAt @map("updated_at")
 
-  teacherProfile  TeacherProfile?
-  schoolProfileUpdates SchoolProfile[] @relation("updatedBy")
-  facilityCreations    Facility[]      @relation("createdBy")
+  teacherProfile      TeacherProfile?
+  schoolProfileUpdates SchoolProfile[]     @relation("updatedBy")
+  facilityCreations   Facility[]           @relation("createdBy")
   teachingAssignments TeachingAssignment[]
   attendanceSessions  AttendanceSession[]
+  teacherSchedules    TeacherSchedule[]    @relation("scheduleTeacher")
+  substituteSchedules TeacherSchedule[]    @relation("scheduleSubstitute")
 
   @@map("users")
 }
@@ -30,6 +33,11 @@ model User {
 enum Role {
   operator
   guru
+}
+
+enum TeacherType {
+  wali_kelas
+  guru_mapel
 }
 
 model SchoolProfile {
@@ -53,17 +61,18 @@ model SchoolProfile {
 }
 
 model TeacherProfile {
-  id          Int      @id @default(autoincrement())
-  userId      Int?     @unique @map("user_id")
-  user        User?    @relation(fields: [userId], references: [id], onDelete: SetNull)
-  fullName    String   @map("full_name") @db.VarChar(150)
-  position    String?  @db.VarChar(100)
-  photoPath   String?  @map("photo_path") @db.VarChar(255)
-  publicBio   String?  @map("public_bio") @db.Text
-  isPublished Boolean  @default(true) @map("is_published")
-  isActive    Boolean  @default(true) @map("is_active")
-  createdAt   DateTime @default(now()) @map("created_at")
-  updatedAt   DateTime @updatedAt @map("updated_at")
+  id          Int         @id @default(autoincrement())
+  userId      Int?        @unique @map("user_id")
+  user        User?       @relation(fields: [userId], references: [id], onDelete: SetNull)
+  fullName    String      @map("full_name") @db.VarChar(150)
+  teacherType TeacherType @default(wali_kelas) @map("teacher_type")
+  position    String?     @db.VarChar(100)
+  photoPath   String?     @map("photo_path") @db.VarChar(255)
+  publicBio   String?     @map("public_bio") @db.Text
+  isPublished Boolean     @default(true) @map("is_published")
+  isActive    Boolean     @default(true) @map("is_active")
+  createdAt   DateTime    @default(now()) @map("created_at")
+  updatedAt   DateTime    @updatedAt @map("updated_at")
 
   @@map("teacher_profiles")
 }
@@ -134,16 +143,17 @@ model Achievement {
 }
 
 model SchoolClass {
-  id                 Int                  @id @default(autoincrement())
-  className          String               @map("class_name") @db.VarChar(100)
-  gradeLevel         Int?                 @map("grade_level")
-  academicYear       String               @map("academic_year") @db.VarChar(20)
-  isActive           Boolean              @default(true) @map("is_active")
-  students           Student[]
+  id                  Int                  @id @default(autoincrement())
+  className           String               @map("class_name") @db.VarChar(100)
+  gradeLevel          Int?                 @map("grade_level")
+  academicYear        String               @map("academic_year") @db.VarChar(20)
+  isActive            Boolean              @default(true) @map("is_active")
+  students            Student[]
   teachingAssignments TeachingAssignment[]
-  attendanceSessions AttendanceSession[]
-  createdAt          DateTime             @default(now()) @map("created_at")
-  updatedAt          DateTime             @updatedAt @map("updated_at")
+  attendanceSessions  AttendanceSession[]
+  schedules           TeacherSchedule[]
+  createdAt           DateTime             @default(now()) @map("created_at")
+  updatedAt           DateTime             @updatedAt @map("updated_at")
 
   @@index([academicYear, isActive])
   @@map("school_classes")
@@ -165,17 +175,61 @@ model Student {
 }
 
 model TeachingAssignment {
-  id           Int         @id @default(autoincrement())
-  teacherUserId Int        @map("teacher_user_id")
-  teacher      User        @relation(fields: [teacherUserId], references: [id], onDelete: Cascade)
-  classId      Int         @map("class_id")
-  schoolClass  SchoolClass @relation(fields: [classId], references: [id], onDelete: Cascade)
-  academicYear String      @map("academic_year") @db.VarChar(20)
-  createdAt    DateTime    @default(now()) @map("created_at")
+  id             Int         @id @default(autoincrement())
+  teacherUserId  Int         @map("teacher_user_id")
+  teacher        User        @relation(fields: [teacherUserId], references: [id], onDelete: Cascade)
+  classId        Int         @map("class_id")
+  schoolClass    SchoolClass @relation(fields: [classId], references: [id], onDelete: Cascade)
+  academicYear   String      @map("academic_year") @db.VarChar(20)
+  assignmentRole TeacherType @default(wali_kelas) @map("assignment_role")
+  subjectName    String?     @map("subject_name") @db.VarChar(150)
+  createdAt      DateTime    @default(now()) @map("created_at")
 
   @@unique([teacherUserId, classId, academicYear])
   @@index([classId, academicYear])
   @@map("teaching_assignments")
+}
+
+enum ScheduleType {
+  teaching
+  meeting
+}
+
+enum WeekDay {
+  Senin
+  Selasa
+  Rabu
+  Kamis
+  Jumat
+  Sabtu
+}
+
+model TeacherSchedule {
+  id                      Int          @id @default(autoincrement())
+  scheduleType            ScheduleType @default(teaching) @map("schedule_type")
+  dayOfWeek               WeekDay      @map("day_of_week")
+  scheduleDate            DateTime?    @map("schedule_date") @db.Date
+  startTime               String       @map("start_time") @db.VarChar(10)
+  endTime                 String       @map("end_time") @db.VarChar(10)
+  title                   String       @db.VarChar(150)
+  room                    String?      @db.VarChar(100)
+  classId                 Int?         @map("class_id")
+  schoolClass             SchoolClass? @relation(fields: [classId], references: [id], onDelete: SetNull)
+  teacherUserId           Int?         @map("teacher_user_id")
+  teacher                 User?        @relation("scheduleTeacher", fields: [teacherUserId], references: [id], onDelete: SetNull)
+  targetAllTeachers       Boolean      @default(false) @map("target_all_teachers")
+  isTeacherAbsent         Boolean      @default(false) @map("is_teacher_absent")
+  substituteTeacherUserId Int?         @map("substitute_teacher_user_id")
+  substituteTeacher       User?        @relation("scheduleSubstitute", fields: [substituteTeacherUserId], references: [id], onDelete: SetNull)
+  substitutionNote        String?      @map("substitution_note") @db.VarChar(255)
+  notes                   String?      @db.Text
+  createdAt               DateTime     @default(now()) @map("created_at")
+  updatedAt               DateTime     @updatedAt @map("updated_at")
+
+  @@index([dayOfWeek, scheduleType])
+  @@index([teacherUserId])
+  @@index([substituteTeacherUserId])
+  @@map("teacher_schedules")
 }
 
 model AttendanceSession {

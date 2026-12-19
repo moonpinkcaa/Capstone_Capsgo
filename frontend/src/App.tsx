@@ -17,6 +17,7 @@ import OperatorContentManager from './pages/operator/ContentManager';
 import OperatorSchoolProfile from './pages/operator/SchoolProfileEditor';
 import OperatorTeacherAccounts from './pages/operator/TeacherAccounts';
 import OperatorClassManager from './pages/operator/ClassManager';
+import OperatorScheduleManager from './pages/operator/ScheduleManager';
 import GuruDashboard from './pages/guru/Dashboard';
 import GuruSchedule from './pages/guru/Schedule';
 import GuruClasses from './pages/guru/Classes';
@@ -60,6 +61,7 @@ function AppRoutes() {
         <Route path="prestasi" element={<OperatorContentManager kind="achievements" />} />
         <Route path="akun-guru" element={<OperatorTeacherAccounts />} />
         <Route path="kelas-siswa" element={<OperatorClassManager />} />
+        <Route path="jadwal-guru" element={<OperatorScheduleManager />} />
       </Route>
       <Route path="/guru/*" element={
         <ProtectedRoute role="guru"><GuruLayout /></ProtectedRoute>
