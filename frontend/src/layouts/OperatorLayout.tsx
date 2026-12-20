@@ -13,6 +13,7 @@ const sideLinks = [
   { to: '/operator/akun-guru', label: 'Akun Guru' },
   { to: '/operator/kelas-siswa', label: 'Kelas & Siswa' },
   { to: '/operator/jadwal-guru', label: 'Jadwal & Rapat' },
+  { to: '/operator/akun-operator', label: 'Akun Operator' },
 ];
 
 export default function OperatorLayout() {

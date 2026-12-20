@@ -7,10 +7,15 @@
     "dev": "tsx watch src/index.ts",
     "build": "tsc",
     "start": "node dist/index.js",
+    "postinstall": "prisma7 generate",
     "seed": "tsx src/seed.ts",
     "seed:attendance-demo": "tsx src/seedAttendanceDemo.ts",
+    "seed:attendance-history": "tsx src/seedAttendanceHistory3A.ts",
+    "seed:teacher-schedules": "tsx src/seedTeacherSchedules.ts",
+    "operator:account": "tsx src/scripts/operatorAccount.ts",
     "db:push": "prisma7 db push",
-    "db:studio": "prisma7 studio"
+    "db:studio": "prisma7 studio",
+    "uploads:to-blob": "tsx src/scripts/migrateUploadsToBlob.ts"
   },
   "keywords": [],
   "author": "",
@@ -19,6 +24,7 @@
   "dependencies": {
     "@prisma/adapter-mariadb": "^7.10.1",
     "@prisma/client": "^7.10.1",
+    "@vercel/blob": "^3.0.0",
     "bcryptjs": "^3.0.3",
     "cors": "^2.8.6",
     "dotenv": "^18.0.10",

@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react';
 import api from '../../lib/api';
 import { SCHOOL_INFO, resolveSchoolAddress, resolveSchoolName } from '../../lib/schoolInfo';
+import EmailLink from '../../components/EmailLink';
 
-type Profile = { schoolName?: string; shortDescription?: string; history?: string; vision?: string; mission?: string; address?: string };
+type Profile = { schoolName?: string; shortDescription?: string; history?: string; vision?: string; mission?: string; address?: string; publicEmail?: string | null };
 type Staff = { id: number; fullName: string; position?: string; photoPath?: string; publicBio?: string };
 type OrgPerson = { role: string; name?: string; photoPath?: string };
 
@@ -235,7 +236,7 @@ export default function SchoolProfile() {
               <div className="mt-4 space-y-2 text-sm text-[#64748b]">
                 <p className="flex items-center gap-2"><Icon name="verified" className="text-lg text-[#2563eb]" /><span>Akreditasi: <strong className="text-[#1e3a8a]">{SCHOOL_INFO.accreditation}</strong></span></p>
                 <p className="flex items-center gap-2"><Icon name="schedule" className="text-lg text-[#2563eb]" /><span>Layanan: {SCHOOL_INFO.serviceHours}</span></p>
-                <p className="flex items-center gap-2"><EmailSvgIcon className="h-[18px] w-[18px] shrink-0 text-[#2563eb]" /><a href={`mailto:${SCHOOL_INFO.email}`} className="hover:text-[#2563eb]">{SCHOOL_INFO.email}</a></p>
+                <p className="flex items-center gap-2"><EmailSvgIcon className="h-[18px] w-[18px] shrink-0 text-[#2563eb]" /><EmailLink email={profile?.publicEmail || SCHOOL_INFO.email} className="break-all hover:text-[#2563eb]" /></p>
                 <p className="flex items-center gap-2"><InstagramSvgIcon className="h-[18px] w-[18px] shrink-0 text-[#2563eb]" /><a href={SCHOOL_INFO.instagramUrl} target="_blank" rel="noreferrer" className="text-[#2563eb] hover:underline">{SCHOOL_INFO.instagramHandle}</a></p>
               </div>
             </div>

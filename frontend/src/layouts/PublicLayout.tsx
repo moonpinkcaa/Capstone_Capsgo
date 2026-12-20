@@ -1,5 +1,8 @@
 import { Link, Outlet, useLocation } from 'react-router-dom';
 import { SCHOOL_INFO } from '../lib/schoolInfo';
+import { formatPhoneDisplay, whatsappLink } from '../lib/contact';
+import { useSchoolContact } from '../lib/useSchoolContact';
+import EmailLink from '../components/EmailLink';
 
 const navLinks = [
   { to: '/', label: 'Beranda' },
@@ -35,6 +38,7 @@ function InstagramSvgIcon({ className = 'h-4 w-4' }: { className?: string }) {
 
 export default function PublicLayout() {
   const location = useLocation();
+  const contact = useSchoolContact();
 
   return (
     <div className="min-h-screen bg-[#faf8ff]">
@@ -125,14 +129,14 @@ export default function PublicLayout() {
           <div>
             <h4 className="font-display font-semibold text-white">Kontak Resmi</h4>
             <div className="mt-3 space-y-3 text-sm">
-              <a href={`tel:${SCHOOL_INFO.phone}`} className="flex items-center gap-2.5 hover:text-[#ffcf70]">
-                <Icon name="call" className="shrink-0 text-lg text-[#ffcf70]" />
-                <span>{SCHOOL_INFO.phone}</span>
+              <a href={whatsappLink(contact.phone) || `tel:${contact.phone}`} target="_blank" rel="noopener noreferrer" aria-label="Chat WhatsApp sekolah" className="flex items-center gap-2.5 hover:text-[#ffcf70]">
+                <Icon name="chat" className="shrink-0 text-lg text-[#ffcf70]" />
+                <span>WhatsApp {formatPhoneDisplay(contact.phone)}</span>
               </a>
-              <a href={`mailto:${SCHOOL_INFO.email}`} className="flex items-center gap-2.5 hover:text-[#ffcf70]">
+              <EmailLink email={contact.email} tone="dark" className="flex items-center gap-2.5 break-all hover:text-[#ffcf70]">
                 <EmailSvgIcon className="h-[18px] w-[18px] shrink-0 text-[#ffcf70]" />
-                <span>{SCHOOL_INFO.email}</span>
-              </a>
+                <span>{contact.email}</span>
+              </EmailLink>
               <a href={SCHOOL_INFO.instagramUrl} target="_blank" rel="noreferrer" className="flex items-center gap-2.5 hover:text-[#ffcf70]">
                 <InstagramSvgIcon className="h-[18px] w-[18px] shrink-0 text-[#ffcf70]" />
                 <span>{SCHOOL_INFO.instagramHandle}</span>
@@ -145,10 +149,10 @@ export default function PublicLayout() {
           <div className="mx-auto flex max-w-7xl flex-col items-center justify-between gap-2 text-center sm:flex-row">
             <span>© {new Date().getFullYear()} {SCHOOL_INFO.name}. Hak Cipta Dilindungi.</span>
             <div className="flex flex-wrap items-center justify-center gap-4">
-              <a href={`mailto:${SCHOOL_INFO.email}`} className="inline-flex items-center gap-1.5 hover:text-[#ffcf70]">
+              <EmailLink email={contact.email} tone="dark" className="inline-flex items-center gap-1.5 hover:text-[#ffcf70]">
                 <EmailSvgIcon className="h-3.5 w-3.5 text-[#ffcf70]" />
-                <span>{SCHOOL_INFO.email}</span>
-              </a>
+                <span>{contact.email}</span>
+              </EmailLink>
               <a href={SCHOOL_INFO.instagramUrl} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1.5 hover:text-[#ffcf70]">
                 <InstagramSvgIcon className="h-3.5 w-3.5 text-[#ffcf70]" />
                 <span>{SCHOOL_INFO.instagramHandle}</span>

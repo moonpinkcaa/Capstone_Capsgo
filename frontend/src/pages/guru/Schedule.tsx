@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Link } from 'react-router-dom';
 import api from '../../lib/api';
 import { useAuth } from '../../lib/auth';
 import { WEEK_DAYS, formatTeacherType, type TeacherType, type WeekDay } from '../../lib/teacherRole';
@@ -14,6 +15,7 @@ type ScheduleItem = {
   title: string;
   room?: string | null;
   schoolClass?: { id: number; className: string; academicYear: string } | null;
+  subject?: { id: number; name: string } | null;
   teacherUserId?: number | null;
   teacher?: SchedulePerson | null;
   targetAllTeachers: boolean;
@@ -179,6 +181,8 @@ export default function GuruSchedule() {
                 const isMeeting = item.scheduleType === 'meeting';
                 const isSubstituteForMe = !isMeeting && item.isTeacherAbsent && item.substituteTeacherUserId === user?.id;
                 const isMyAbsentClass = !isMeeting && item.isTeacherAbsent && item.teacherUserId === user?.id;
+                // Sama dengan aturan backend: pengajar utama, atau pengganti saat guru utama berhalangan.
+                const canTakeAttendance = !isMeeting && Boolean(item.schoolClass) && (item.teacherUserId === user?.id || isSubstituteForMe);
 
                 return (
                   <article
@@ -222,6 +226,7 @@ export default function GuruSchedule() {
                         </div>
 
                         <h3 className="font-display text-lg font-bold text-[#1e3a8a]">{item.title}</h3>
+                        {item.subject && item.subject.name !== item.title && <p className="text-xs font-semibold text-[#2563eb]">Mata pelajaran: {item.subject.name}</p>}
 
                         <div className="flex flex-wrap gap-x-5 gap-y-1.5 text-xs text-[#475569]">
                           {item.room && (
@@ -258,6 +263,15 @@ export default function GuruSchedule() {
                         )}
                         {item.notes && <p className="text-xs leading-5 text-[#64748b]">{item.notes}</p>}
                       </div>
+                      {canTakeAttendance && (
+                        <Link
+                          to={`/guru/absensi?scheduleId=${item.id}`}
+                          className="inline-flex shrink-0 items-center justify-center gap-1.5 bg-[#2563eb] px-4 py-2.5 text-xs font-bold text-white transition hover:bg-[#1d4ed8]"
+                        >
+                          <span className="material-symbols-outlined text-base">fact_check</span>
+                          Isi absensi mapel
+                        </Link>
+                      )}
                     </div>
                   </article>
                 );

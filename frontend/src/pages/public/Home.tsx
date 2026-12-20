@@ -5,6 +5,8 @@ import { schoolAchievements } from '../../lib/schoolAchievements';
 import { schoolExtracurriculars } from '../../lib/schoolExtracurriculars';
 import { fallbackSchoolEvents, type SchoolEventItem } from '../../lib/schoolEvents';
 import { SCHOOL_INFO, resolveSchoolAddress, resolveSchoolName } from '../../lib/schoolInfo';
+import { formatPhoneDisplay, whatsappLink } from '../../lib/contact';
+import EmailLink from '../../components/EmailLink';
 
 type Profile = { schoolName?: string; shortDescription?: string; address?: string; publicPhone?: string; publicEmail?: string; vision?: string; mission?: string };
 type Facility = { id: number; name: string; category?: string; description?: string; imagePath?: string };
@@ -239,15 +241,15 @@ export default function Home() {
               <div className="flex items-start gap-3">
                 <Icon name="call" className="text-2xl text-[#2563eb]" />
                 <div>
-                  <strong className="block text-sm text-[#1e3a8a]">Telepon / Handphone</strong>
-                  <a href={`tel:${phone}`} className="text-sm text-[#64748b] hover:text-[#2563eb]">{phone}</a>
+                  <strong className="block text-sm text-[#1e3a8a]">WhatsApp Sekolah</strong>
+                  <a href={whatsappLink(phone) || `tel:${phone}`} target="_blank" rel="noopener noreferrer" aria-label="Chat WhatsApp sekolah" className="text-sm text-[#64748b] hover:text-[#2563eb]">{formatPhoneDisplay(phone)}</a>
                 </div>
               </div>
               <div className="flex items-start gap-3">
                 <EmailSvgIcon className="mt-0.5 h-6 w-6 shrink-0 text-[#2563eb]" />
                 <div>
                   <strong className="block text-sm text-[#1e3a8a]">Email</strong>
-                  <a href={`mailto:${email}`} className="text-sm text-[#64748b] hover:text-[#2563eb]">{email}</a>
+                  <EmailLink email={email} className="break-all text-sm text-[#64748b] hover:text-[#2563eb]" />
                 </div>
               </div>
               <div className="flex items-start gap-3">

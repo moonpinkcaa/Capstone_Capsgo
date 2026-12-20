@@ -16,9 +16,13 @@ model User {
   teacherType  TeacherType @default(wali_kelas) @map("teacher_type")
   isActive     Boolean     @default(true) @map("is_active")
   lastLoginAt  DateTime?   @map("last_login_at")
+  // Diisi setiap kali kata sandi diganti/dipulihkan. Token JWT yang terbit
+  // sebelum waktu ini otomatis tidak berlaku (sesi lama dipaksa keluar).
+  passwordChangedAt DateTime? @map("password_changed_at")
   createdAt    DateTime    @default(now()) @map("created_at")
   updatedAt    DateTime    @updatedAt @map("updated_at")
 
+  passwordResetTokens PasswordResetToken[] @relation("resetTokenUser")
   teacherProfile      TeacherProfile?
   schoolProfileUpdates SchoolProfile[]     @relation("updatedBy")
   facilityCreations   Facility[]           @relation("createdBy")
@@ -33,6 +37,42 @@ model User {
 enum Role {
   operator
   guru
+}
+
+// Token sekali pakai untuk mengatur/memulihkan kata sandi.
+// Hanya hash SHA-256 yang disimpan; token asli hanya ditampilkan sekali
+// kepada pihak berwenang (CLI server atau Operator lain).
+model PasswordResetToken {
+  id         Int       @id @default(autoincrement())
+  userId     Int       @map("user_id")
+  user       User      @relation("resetTokenUser", fields: [userId], references: [id], onDelete: Cascade)
+  tokenHash  String    @unique @map("token_hash") @db.Char(64)
+  issuedVia  String    @map("issued_via") @db.VarChar(20)
+  issuedById Int?      @map("issued_by")
+  expiresAt  DateTime  @map("expires_at")
+  usedAt     DateTime? @map("used_at")
+  createdAt  DateTime  @default(now()) @map("created_at")
+
+  @@index([userId])
+  @@map("password_reset_tokens")
+}
+
+// Jejak audit tindakan sensitif pada akun (login gagal, pemulihan, pembuatan Operator).
+// Menyimpan label teks agar jejak tetap terbaca walau akun dihapus.
+model AccountAuditLog {
+  id           Int      @id @default(autoincrement())
+  action       String   @db.VarChar(60)
+  actorUserId  Int?     @map("actor_user_id")
+  actorLabel   String?  @map("actor_label") @db.VarChar(120)
+  targetUserId Int?     @map("target_user_id")
+  targetLabel  String?  @map("target_label") @db.VarChar(120)
+  detail       String?  @db.VarChar(255)
+  ipAddress    String?  @map("ip_address") @db.VarChar(64)
+  createdAt    DateTime @default(now()) @map("created_at")
+
+  @@index([targetUserId])
+  @@index([createdAt])
+  @@map("account_audit_logs")
 }
 
 enum TeacherType {
@@ -215,6 +255,10 @@ model TeacherSchedule {
   room                    String?      @db.VarChar(100)
   classId                 Int?         @map("class_id")
   schoolClass             SchoolClass? @relation(fields: [classId], references: [id], onDelete: SetNull)
+  // Mata pelajaran untuk jadwal mengajar. Opsional agar jadwal lama tetap valid.
+  subjectId               Int?         @map("subject_id")
+  subject                 Subject?     @relation(fields: [subjectId], references: [id], onDelete: SetNull)
+  attendanceSessions      AttendanceSession[]
   teacherUserId           Int?         @map("teacher_user_id")
   teacher                 User?        @relation("scheduleTeacher", fields: [teacherUserId], references: [id], onDelete: SetNull)
   targetAllTeachers       Boolean      @default(false) @map("target_all_teachers")
@@ -229,7 +273,28 @@ model TeacherSchedule {
   @@index([dayOfWeek, scheduleType])
   @@index([teacherUserId])
   @@index([substituteTeacherUserId])
+  @@index([classId, dayOfWeek])
   @@map("teacher_schedules")
+}
+
+// Master mata pelajaran. Relasi guru–mapel–kelas dibentuk oleh jadwal mengajar (TeacherSchedule).
+model Subject {
+  id                 Int                 @id @default(autoincrement())
+  name               String              @unique @db.VarChar(150)
+  isActive           Boolean             @default(true) @map("is_active")
+  schedules          TeacherSchedule[]
+  attendanceSessions AttendanceSession[]
+  createdAt          DateTime            @default(now()) @map("created_at")
+  updatedAt          DateTime            @updatedAt @map("updated_at")
+
+  @@map("subjects")
+}
+
+// daily   = absensi harian oleh Wali Kelas (per kelas + tanggal)
+// subject = absensi pertemuan mata pelajaran oleh guru pengajar (per jadwal + tanggal)
+enum AttendanceType {
+  daily
+  subject
 }
 
 model AttendanceSession {
@@ -239,14 +304,24 @@ model AttendanceSession {
   recordedById Int                @map("recorded_by")
   recordedBy   User               @relation(fields: [recordedById], references: [id], onDelete: Restrict)
   attendanceDate DateTime         @map("attendance_date") @db.Date
+  attendanceType AttendanceType   @default(daily) @map("attendance_type")
+  // Hanya untuk absensi mata pelajaran: jadwal & mapel yang menjadi dasar pertemuan.
+  scheduleId   Int?               @map("schedule_id")
+  schedule     TeacherSchedule?   @relation(fields: [scheduleId], references: [id], onDelete: SetNull)
+  subjectId    Int?               @map("subject_id")
+  subject      Subject?           @relation(fields: [subjectId], references: [id], onDelete: SetNull)
   sessionLabel String             @default("Harian") @map("session_label") @db.VarChar(100)
   notes        String?            @db.Text
   records      AttendanceRecord[]
   createdAt    DateTime           @default(now()) @map("created_at")
   updatedAt    DateTime           @updatedAt @map("updated_at")
 
-  @@unique([classId, attendanceDate, sessionLabel])
+  // Jenis absensi masuk ke kunci unik: absensi harian dan absensi mapel tidak dapat saling menimpa.
+  @@unique([classId, attendanceDate, attendanceType, sessionLabel])
+  // Satu pertemuan mapel per jadwal per tanggal.
+  @@unique([scheduleId, attendanceDate])
   @@index([attendanceDate])
+  @@index([attendanceType, classId, attendanceDate])
   @@map("attendance_sessions")
 }
 

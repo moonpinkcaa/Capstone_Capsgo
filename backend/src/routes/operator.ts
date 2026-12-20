@@ -4,8 +4,11 @@ import { z } from 'zod';
 import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
+import { put } from '@vercel/blob';
 import prisma from '../lib/prisma';
 import { authenticate, requireRole, AuthRequest } from '../middleware/auth';
+import { audit, clientIp, issuePasswordResetToken, strongPasswordSchema } from '../lib/security';
+import { normalizeIndonesianPhone } from '../lib/phone';
 
 export const operatorRouter = Router();
 operatorRouter.use(authenticate, requireRole('operator'));
@@ -47,6 +50,8 @@ async function makeEventSlug(title: string) {
   return slug;
 }
 
+const MAX_IMAGE_BYTES = 3 * 1024 * 1024; // batas body fungsi Vercel 4,5 MB (base64 ≈ +33%)
+
 operatorRouter.post('/uploads', async (req, res) => {
   const schema = z.object({ data: z.string().min(1), mimeType: z.enum(['image/jpeg', 'image/png', 'image/webp', 'image/gif']) });
   const parsed = schema.safeParse(req.body);
@@ -55,10 +60,18 @@ operatorRouter.post('/uploads', async (req, res) => {
   const [header, encoded] = parsed.data.data.split(',');
   if (!header?.includes(parsed.data.mimeType) || !encoded) return res.status(400).json({ error: 'Data gambar tidak valid.' });
   const image = Buffer.from(encoded, 'base64');
-  if (!image.length || image.length > 5 * 1024 * 1024) return res.status(413).json({ error: 'Ukuran gambar maksimal 5 MB.' });
+  if (!image.length || image.length > MAX_IMAGE_BYTES) return res.status(413).json({ error: 'Ukuran gambar maksimal 3 MB.' });
 
   const extension = ({ 'image/jpeg': '.jpg', 'image/png': '.png', 'image/webp': '.webp', 'image/gif': '.gif' })[parsed.data.mimeType];
   const fileName = `${randomUUID()}${extension}`;
+
+  // Produksi (Vercel): sistem file hanya-baca, jadi gambar disimpan di Vercel Blob dan URL publiknya dikembalikan.
+  if (process.env.BLOB_READ_WRITE_TOKEN) {
+    const blob = await put(`uploads/${fileName}`, image, { access: 'public', contentType: parsed.data.mimeType });
+    return res.status(201).json({ imagePath: blob.url });
+  }
+  if (process.env.VERCEL) return res.status(500).json({ error: 'Penyimpanan gambar belum dikonfigurasi (BLOB_READ_WRITE_TOKEN).' });
+
   const uploadDirectory = path.resolve(process.cwd(), 'uploads');
   await mkdir(uploadDirectory, { recursive: true });
   await writeFile(path.join(uploadDirectory, fileName), image, { flag: 'wx' });
@@ -72,10 +85,31 @@ operatorRouter.get('/school-profile', async (_req, res) => {
   res.json(profile);
 });
 
+const optionalText = (max?: number) => z.preprocess(
+  (value) => (typeof value === 'string' && value.trim() === '' ? null : typeof value === 'string' ? value.trim() : value),
+  (max ? z.string().max(max) : z.string()).nullable().optional(),
+);
+
+const schoolProfileSchema = z.object({
+  schoolName: z.string().trim().min(1, 'Nama sekolah wajib diisi.').max(150),
+  shortDescription: optionalText(),
+  history: optionalText(),
+  vision: optionalText(),
+  mission: optionalText(),
+  address: optionalText(),
+  // Nomor dipakai untuk tautan WhatsApp (wa.me/62...), jadi harus dapat dikonversi ke format +62.
+  publicPhone: optionalText(50).refine((value) => !value || normalizeIndonesianPhone(value) !== null, 'Nomor telepon/WhatsApp tidak valid. Gunakan format 08xxxxxxxxxx atau +628xxxxxxxxxx.'),
+  publicEmail: optionalText(100).refine((value) => !value || z.string().email().safeParse(value).success, 'Format email sekolah tidak valid.'),
+  logoPath: optionalText(255),
+  coverPath: optionalText(255),
+});
+
 operatorRouter.put('/school-profile', async (req: AuthRequest, res) => {
+  const parsed = schoolProfileSchema.safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: parsed.error.issues[0]?.message || 'Data profil sekolah tidak valid.' });
   let profile = await prisma.schoolProfile.findFirst();
   if (!profile) profile = await prisma.schoolProfile.create({ data: { schoolName: 'SD 003 Loa Janan Ilir' } });
-  const updated = await prisma.schoolProfile.update({ where: { id: profile.id }, data: { ...req.body, updatedById: req.user!.id } });
+  const updated = await prisma.schoolProfile.update({ where: { id: profile.id }, data: { ...parsed.data, updatedById: req.user!.id } });
   res.json(updated);
 });
 
@@ -282,7 +316,8 @@ const schedulePayloadSchema = z.object({
   scheduleDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional().nullable().or(z.literal('')),
   startTime: z.string().regex(timePattern, 'Format jam mulai harus HH:MM'),
   endTime: z.string().regex(timePattern, 'Format jam selesai harus HH:MM'),
-  title: z.string().trim().min(1, 'Judul/mata pelajaran wajib diisi.').max(150),
+  title: z.string().trim().max(150).optional().default(''),
+  subjectId: z.preprocess((v) => v === '' || v === null || v === undefined ? null : Number(v), z.number().int().positive().nullable().optional()),
   room: z.string().trim().max(100).optional().nullable(),
   classId: z.preprocess((v) => v === '' || v === null || v === undefined ? null : Number(v), z.number().int().positive().nullable().optional()),
   teacherUserId: z.preprocess((v) => v === '' || v === null || v === undefined ? null : Number(v), z.number().int().positive().nullable().optional()),
@@ -295,15 +330,49 @@ const schedulePayloadSchema = z.object({
 
 const scheduleInclude = {
   schoolClass: { select: { id: true, className: true, academicYear: true } },
+  subject: { select: { id: true, name: true } },
   teacher: { select: { id: true, name: true, username: true, teacherType: true } },
   substituteTeacher: { select: { id: true, name: true, username: true, teacherType: true } },
 };
 
-async function validateScheduleData(raw: unknown) {
+async function validateScheduleData(raw: unknown, excludeId?: number) {
   const parsed = schedulePayloadSchema.safeParse(raw);
   if (!parsed.success) return { error: parsed.error.issues[0]?.message || 'Data jadwal tidak valid.' };
   const data = parsed.data;
   if (data.endTime <= data.startTime) return { error: 'Jam selesai harus lebih akhir dari jam mulai.' };
+
+  // Jadwal mengajar memakai master mata pelajaran; judul otomatis mengikuti nama mapel bila kosong.
+  let title = data.title;
+  let subjectId: number | null = null;
+  if (data.scheduleType === 'teaching' && data.subjectId) {
+    const subject = await prisma.subject.findFirst({ where: { id: data.subjectId, isActive: true }, select: { id: true, name: true } });
+    if (!subject) return { error: 'Mata pelajaran tidak ditemukan.' };
+    subjectId = subject.id;
+    if (!title) title = subject.name;
+  }
+  if (!title) return { error: data.scheduleType === 'teaching' ? 'Pilih mata pelajaran atau isi judul jadwal.' : 'Judul rapat wajib diisi.' };
+
+  // Cegah bentrok: kelas yang sama atau guru yang sama pada jam yang beririsan.
+  if (data.scheduleType === 'teaching') {
+    const overlapping = await prisma.teacherSchedule.findFirst({
+      where: {
+        scheduleType: 'teaching',
+        dayOfWeek: data.dayOfWeek,
+        ...(excludeId ? { id: { not: excludeId } } : {}),
+        startTime: { lt: data.endTime },
+        endTime: { gt: data.startTime },
+        OR: [
+          ...(data.classId ? [{ classId: data.classId }] : []),
+          ...(data.teacherUserId ? [{ teacherUserId: data.teacherUserId }] : []),
+        ],
+        ...(data.scheduleDate ? { AND: [{ OR: [{ scheduleDate: null }, { scheduleDate: new Date(`${data.scheduleDate}T00:00:00.000Z`) }] }] } : {}),
+      },
+      include: { schoolClass: { select: { className: true } }, teacher: { select: { name: true } } },
+    });
+    if (overlapping) {
+      return { error: `Jadwal bentrok dengan "${overlapping.title}" (${overlapping.dayOfWeek} ${overlapping.startTime}–${overlapping.endTime}${overlapping.schoolClass ? `, ${overlapping.schoolClass.className}` : ''}${overlapping.teacher ? `, ${overlapping.teacher.name}` : ''}).` };
+    }
+  }
 
   const targetAllTeachers = data.scheduleType === 'meeting' ? (data.targetAllTeachers ?? true) : false;
   if (data.scheduleType === 'teaching' && !data.teacherUserId) {
@@ -338,7 +407,8 @@ async function validateScheduleData(raw: unknown) {
       scheduleDate: data.scheduleDate ? new Date(`${data.scheduleDate}T00:00:00.000Z`) : null,
       startTime: data.startTime,
       endTime: data.endTime,
-      title: data.title,
+      title,
+      subjectId: data.scheduleType === 'teaching' ? subjectId : null,
       room: data.room?.trim() || null,
       classId: data.scheduleType === 'teaching' ? (data.classId ?? null) : null,
       teacherUserId: data.teacherUserId ?? null,
@@ -376,7 +446,7 @@ operatorRouter.post('/schedules', async (req, res) => {
 operatorRouter.put('/schedules/:id', async (req, res) => {
   const id = Number(req.params.id);
   if (!Number.isInteger(id) || id < 1) return res.status(400).json({ error: 'ID jadwal tidak valid.' });
-  const validated = await validateScheduleData(req.body);
+  const validated = await validateScheduleData(req.body, id);
   if ('error' in validated) return res.status(400).json({ error: validated.error });
   const updated = await prisma.teacherSchedule.update({ where: { id }, data: validated.data, include: scheduleInclude });
   res.json(updated);
@@ -437,9 +507,9 @@ operatorRouter.get('/users', async (_req, res) => {
 
 operatorRouter.post('/users', async (req, res) => {
   const schema = z.object({
-    name: z.string().min(1).max(150),
-    email: z.string().email().max(100),
-    username: z.string().min(3).max(50),
+    name: z.string().trim().min(1).max(150),
+    email: z.string().trim().email().max(100),
+    username: z.string().trim().min(3).max(50).regex(/^\S+$/, 'Username tidak boleh mengandung spasi.'),
     password: z.string().min(6),
     teacherType: z.enum(['wali_kelas', 'guru_mapel']).default('wali_kelas'),
   });
@@ -482,8 +552,11 @@ operatorRouter.patch('/users/:id/teacher-type', async (req, res) => {
 });
 
 operatorRouter.patch('/users/:id/toggle', async (req, res) => {
-  const user = await prisma.user.findUnique({ where: { id: Number(req.params.id) } });
-  if (!user) return res.status(404).json({ error: 'User not found' });
+  const id = Number(req.params.id);
+  if (!Number.isInteger(id) || id < 1) return res.status(400).json({ error: 'ID akun tidak valid.' });
+  // Hanya akun Guru. Akun Operator dikelola lewat /operators agar ada pengaman "Operator terakhir".
+  const user = await prisma.user.findFirst({ where: { id, role: 'guru' } });
+  if (!user) return res.status(404).json({ error: 'Akun Guru tidak ditemukan.' });
   const updated = await prisma.user.update({
     where: { id: user.id },
     data: { isActive: !user.isActive },
@@ -499,4 +572,124 @@ operatorRouter.delete('/users/:id', async (req, res) => {
   if (!user) return res.status(404).json({ error: 'Akun Guru tidak ditemukan.' });
   await prisma.user.delete({ where: { id: user.id } });
   res.json({ message: 'Akun Guru berhasil dihapus.' });
+});
+
+// Tautan atur ulang kata sandi untuk Guru yang lupa kata sandi (diserahkan langsung oleh Operator).
+operatorRouter.post('/users/:id/reset-link', async (req: AuthRequest, res) => {
+  const id = Number(req.params.id);
+  if (!Number.isInteger(id) || id < 1) return res.status(400).json({ error: 'ID akun tidak valid.' });
+  const target = await prisma.user.findFirst({ where: { id, role: 'guru' }, select: { id: true, username: true } });
+  if (!target) return res.status(404).json({ error: 'Akun Guru tidak ditemukan.' });
+  const actor = await currentOperator(req);
+  const issued = await issuePasswordResetToken(target.id, 'operator', actor.id);
+  await audit({ action: 'reset_link_issued', actor: { id: actor.id, label: actor.username }, target: { id: target.id, label: target.username }, ipAddress: clientIp(req) });
+  res.status(201).json({ link: issued.link, expiresAt: issued.expiresAt });
+});
+
+// --- Manajemen akun Operator ---
+// Tujuan: sekolah selalu memiliki lebih dari satu Operator aktif sehingga bila satu lupa
+// kata sandi, Operator lain dapat menerbitkan tautan pemulihan. Bila SEMUA Operator
+// terkunci, pemulihan dilakukan lewat perintah CLI di server (npm run operator:account).
+const operatorSelect = { id: true, name: true, email: true, username: true, isActive: true, lastLoginAt: true, passwordChangedAt: true, createdAt: true } as const;
+
+async function currentOperator(req: AuthRequest) {
+  return prisma.user.findUniqueOrThrow({ where: { id: req.user!.id }, select: { id: true, username: true, password: true } });
+}
+
+/** Tindakan sensitif mewajibkan Operator memasukkan ulang kata sandinya (konfirmasi identitas). */
+async function verifyOperatorPassword(req: AuthRequest) {
+  const parsed = z.object({ confirmPassword: z.string().min(1) }).safeParse(req.body);
+  if (!parsed.success) return { ok: false as const, error: 'Masukkan kata sandi Anda untuk konfirmasi.' };
+  const actor = await currentOperator(req);
+  if (!(await bcrypt.compare(parsed.data.confirmPassword, actor.password))) return { ok: false as const, error: 'Kata sandi konfirmasi tidak sesuai.' };
+  return { ok: true as const, actor };
+}
+
+operatorRouter.get('/operators', async (_req, res) => {
+  const operators = await prisma.user.findMany({ where: { role: 'operator' }, select: operatorSelect, orderBy: { createdAt: 'asc' } });
+  res.json(operators);
+});
+
+operatorRouter.post('/operators', async (req: AuthRequest, res) => {
+  const check = await verifyOperatorPassword(req);
+  if (!check.ok) return res.status(403).json({ error: check.error });
+  const schema = z.object({
+    name: z.string().trim().min(1, 'Nama wajib diisi.').max(150),
+    email: z.string().trim().email('Format email tidak valid.').max(100),
+    username: z.string().trim().min(3, 'Username minimal 3 karakter.').max(50).regex(/^[a-zA-Z0-9_.]+$/, 'Username hanya boleh huruf, angka, titik, dan garis bawah.'),
+    password: strongPasswordSchema,
+  });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: parsed.error.issues[0]?.message || 'Data Operator tidak valid.' });
+  try {
+    const created = await prisma.user.create({
+      data: { name: parsed.data.name, email: parsed.data.email, username: parsed.data.username, password: await bcrypt.hash(parsed.data.password, 10), role: 'operator', isActive: true },
+      select: operatorSelect,
+    });
+    await audit({ action: 'operator_created', actor: { id: check.actor.id, label: check.actor.username }, target: { id: created.id, label: created.username }, ipAddress: clientIp(req) });
+    res.status(201).json(created);
+  } catch (err) {
+    if (typeof err === 'object' && err !== null && 'code' in err && err.code === 'P2002') {
+      return res.status(409).json({ error: 'Email atau username sudah digunakan.' });
+    }
+    throw err;
+  }
+});
+
+operatorRouter.post('/operators/:id/reset-link', async (req: AuthRequest, res) => {
+  const id = Number(req.params.id);
+  if (!Number.isInteger(id) || id < 1) return res.status(400).json({ error: 'ID akun tidak valid.' });
+  if (id === req.user!.id) return res.status(400).json({ error: 'Gunakan menu "Ganti kata sandi" untuk akun Anda sendiri.' });
+  const check = await verifyOperatorPassword(req);
+  if (!check.ok) return res.status(403).json({ error: check.error });
+  const target = await prisma.user.findFirst({ where: { id, role: 'operator' }, select: { id: true, username: true } });
+  if (!target) return res.status(404).json({ error: 'Akun Operator tidak ditemukan.' });
+  const issued = await issuePasswordResetToken(target.id, 'operator', check.actor.id);
+  await audit({ action: 'reset_link_issued', actor: { id: check.actor.id, label: check.actor.username }, target: { id: target.id, label: target.username }, ipAddress: clientIp(req) });
+  res.status(201).json({ link: issued.link, expiresAt: issued.expiresAt });
+});
+
+operatorRouter.patch('/operators/:id/toggle', async (req: AuthRequest, res) => {
+  const id = Number(req.params.id);
+  if (!Number.isInteger(id) || id < 1) return res.status(400).json({ error: 'ID akun tidak valid.' });
+  if (id === req.user!.id) return res.status(400).json({ error: 'Anda tidak dapat menonaktifkan akun sendiri.' });
+  const check = await verifyOperatorPassword(req);
+  if (!check.ok) return res.status(403).json({ error: check.error });
+  const target = await prisma.user.findFirst({ where: { id, role: 'operator' }, select: { id: true, username: true, isActive: true } });
+  if (!target) return res.status(404).json({ error: 'Akun Operator tidak ditemukan.' });
+  if (target.isActive) {
+    const activeCount = await prisma.user.count({ where: { role: 'operator', isActive: true } });
+    if (activeCount <= 1) return res.status(400).json({ error: 'Minimal harus ada satu Operator aktif.' });
+  }
+  const updated = await prisma.user.update({ where: { id }, data: { isActive: !target.isActive }, select: operatorSelect });
+  await audit({ action: updated.isActive ? 'operator_activated' : 'operator_deactivated', actor: { id: check.actor.id, label: check.actor.username }, target: { id: target.id, label: target.username }, ipAddress: clientIp(req) });
+  res.json(updated);
+});
+
+operatorRouter.get('/account-audit-logs', async (_req, res) => {
+  const logs = await prisma.accountAuditLog.findMany({ orderBy: { createdAt: 'desc' }, take: 50 });
+  res.json(logs);
+});
+
+// --- Master mata pelajaran ---
+operatorRouter.get('/subjects', async (_req, res) => {
+  const subjects = await prisma.subject.findMany({
+    where: { isActive: true },
+    select: { id: true, name: true, _count: { select: { schedules: true } } },
+    orderBy: { name: 'asc' },
+  });
+  res.json(subjects.map(({ _count, ...item }) => ({ ...item, scheduleCount: _count.schedules })));
+});
+
+operatorRouter.post('/subjects', async (req, res) => {
+  const parsed = z.object({ name: z.string().trim().min(2, 'Nama mata pelajaran minimal 2 karakter.').max(150) }).safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: parsed.error.issues[0]?.message || 'Nama mata pelajaran tidak valid.' });
+  const name = parsed.data.name.replace(/\s+/g, ' ');
+  const existing = await prisma.subject.findFirst({ where: { name } });
+  if (existing) {
+    if (!existing.isActive) await prisma.subject.update({ where: { id: existing.id }, data: { isActive: true } });
+    return res.status(200).json({ id: existing.id, name: existing.name });
+  }
+  const subject = await prisma.subject.create({ data: { name }, select: { id: true, name: true } });
+  res.status(201).json(subject);
 });

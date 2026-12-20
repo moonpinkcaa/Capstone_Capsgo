@@ -1,14 +1,6 @@
-import { PrismaMariaDb } from '@prisma/adapter-mariadb';
-import { PrismaClient, AttendanceStatus } from '@prisma/client';
+import { AttendanceStatus } from '@prisma/client';
+import prisma from './lib/prisma';
 
-const adapter = new PrismaMariaDb({
-  host: 'localhost',
-  port: 3306,
-  user: 'root',
-  password: '',
-  database: 'capsgo',
-});
-const prisma = new PrismaClient({ adapter });
 
 const EXTRA_STUDENTS = [
   { fullName: 'Ahmad Fauzan', studentNumber: '3A-004' },
@@ -97,7 +89,7 @@ async function main() {
     const attendanceDate = new Date(cursor);
     const session = await prisma.attendanceSession.upsert({
       where: {
-        classId_attendanceDate_sessionLabel: {
+        classId_attendanceDate_attendanceType_sessionLabel: { attendanceType: 'daily',
           classId: schoolClass.id,
           attendanceDate,
           sessionLabel: 'Harian',

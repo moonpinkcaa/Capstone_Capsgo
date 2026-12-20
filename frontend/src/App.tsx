@@ -12,12 +12,14 @@ import Events from './pages/public/Events';
 import Achievements from './pages/public/Achievements';
 import Contact from './pages/public/Contact';
 import Login from './pages/auth/Login';
+import AccountRecovery from './pages/auth/AccountRecovery';
 import OperatorDashboard from './pages/operator/Dashboard';
 import OperatorContentManager from './pages/operator/ContentManager';
 import OperatorSchoolProfile from './pages/operator/SchoolProfileEditor';
 import OperatorTeacherAccounts from './pages/operator/TeacherAccounts';
 import OperatorClassManager from './pages/operator/ClassManager';
 import OperatorScheduleManager from './pages/operator/ScheduleManager';
+import OperatorAccounts from './pages/operator/OperatorAccounts';
 import GuruDashboard from './pages/guru/Dashboard';
 import GuruSchedule from './pages/guru/Schedule';
 import GuruClasses from './pages/guru/Classes';
@@ -49,6 +51,8 @@ function AppRoutes() {
       <Route path="/masuk" element={
         loading ? <div className="flex min-h-screen items-center justify-center text-slate-400">Memuat...</div> : <Login />
       } />
+      {/* Tidak ditautkan dari menu/halaman login; hanya dibuka lewat tautan pemulihan resmi. */}
+      <Route path="/pemulihan-akun" element={<AccountRecovery />} />
       <Route path="/operator/*" element={
         <ProtectedRoute role="operator"><OperatorLayout /></ProtectedRoute>
       }>
@@ -62,6 +66,7 @@ function AppRoutes() {
         <Route path="akun-guru" element={<OperatorTeacherAccounts />} />
         <Route path="kelas-siswa" element={<OperatorClassManager />} />
         <Route path="jadwal-guru" element={<OperatorScheduleManager />} />
+        <Route path="akun-operator" element={<OperatorAccounts />} />
       </Route>
       <Route path="/guru/*" element={
         <ProtectedRoute role="guru"><GuruLayout /></ProtectedRoute>

@@ -1,6 +1,8 @@
+import { useState } from 'react';
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '../lib/auth';
 import ProfileAvatar from '../components/ProfileAvatar';
+import ChangePasswordDialog from '../components/ChangePasswordDialog';
 import { formatTeacherType } from '../lib/teacherRole';
 
 const sideLinks = [
@@ -22,6 +24,7 @@ export default function GuruLayout() {
   const navigate = useNavigate();
   const location = useLocation();
   const handleLogout = () => { logout(); navigate('/'); };
+  const [passwordOpen, setPasswordOpen] = useState(false);
   const pageTitle = pageTitles[location.pathname] || 'Portal Guru';
   const roleLabel = formatTeacherType(user?.teacherType);
 
@@ -40,6 +43,7 @@ export default function GuruLayout() {
             <ProfileAvatar name={user?.name} role={user?.role} size="sm" />
             <div className="text-right">
               <p className="max-w-32 truncate text-xs font-semibold">{user?.name}</p>
+              <button onClick={() => setPasswordOpen(true)} className="mr-2 text-[11px] text-blue-100/80 hover:text-white">Kata sandi</button>
               <button onClick={handleLogout} className="text-[11px] text-blue-100/80 hover:text-white">Keluar</button>
             </div>
           </div>
@@ -60,12 +64,17 @@ export default function GuruLayout() {
               <p className="text-xs text-blue-200/80">{roleLabel}</p>
             </div>
           </div>
-          <button onClick={handleLogout} className="mt-3 inline-flex items-center gap-1.5 text-xs font-medium text-blue-100/80 transition hover:text-rose-200">
+          <button onClick={() => setPasswordOpen(true)} className="mt-3 flex items-center gap-1.5 text-xs font-medium text-blue-100/80 transition hover:text-white">
+            <span className="material-symbols-outlined text-sm">key</span>
+            Ganti kata sandi
+          </button>
+          <button onClick={handleLogout} className="mt-2 inline-flex items-center gap-1.5 text-xs font-medium text-blue-100/80 transition hover:text-rose-200">
             <span className="material-symbols-outlined text-sm">logout</span>
             Keluar dari portal
           </button>
         </div>
       </aside>
+      <ChangePasswordDialog open={passwordOpen} onClose={() => setPasswordOpen(false)} />
       <main className="min-w-0 flex-1 p-4 sm:p-6 lg:p-8">
         <header className="mb-7 flex items-center justify-between">
           <div>

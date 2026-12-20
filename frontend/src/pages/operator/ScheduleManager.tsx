@@ -26,8 +26,12 @@ type ClassOption = {
   academicYear: string;
 };
 
+type SubjectOption = { id: number; name: string; scheduleCount?: number };
+
 type ScheduleRow = {
   id: number;
+  subjectId?: number | null;
+  subject?: SubjectOption | null;
   scheduleType: 'teaching' | 'meeting';
   dayOfWeek: WeekDay;
   scheduleDate?: string | null;
@@ -54,6 +58,7 @@ type ScheduleForm = {
   startTime: string;
   endTime: string;
   title: string;
+  subjectId: string;
   room: string;
   classId: string;
   teacherUserId: string;
@@ -71,6 +76,7 @@ const emptyForm = (dayOfWeek: WeekDay = 'Senin'): ScheduleForm => ({
   startTime: '07:30',
   endTime: '09:00',
   title: '',
+  subjectId: '',
   room: '',
   classId: '',
   teacherUserId: '',
@@ -85,6 +91,9 @@ export default function ScheduleManager() {
   const [schedules, setSchedules] = useState<ScheduleRow[]>([]);
   const [teachers, setTeachers] = useState<TeacherOption[]>([]);
   const [classes, setClasses] = useState<ClassOption[]>([]);
+  const [subjects, setSubjects] = useState<SubjectOption[]>([]);
+  const [newSubject, setNewSubject] = useState('');
+  const [addingSubject, setAddingSubject] = useState(false);
   const [loading, setLoading] = useState(true);
   const [selectedDay, setSelectedDay] = useState<WeekDay | 'Semua'>('Semua');
   const [selectedType, setSelectedType] = useState<'all' | 'teaching' | 'meeting'>('all');
@@ -106,11 +115,13 @@ export default function ScheduleManager() {
   const loadAll = useCallback(async () => {
     setLoading(true);
     try {
-      const [scheduleRes, teacherRes, classRes] = await Promise.all([
+      const [scheduleRes, teacherRes, classRes, subjectRes] = await Promise.all([
         api.get('/operator/schedules'),
         api.get('/operator/users'),
         api.get('/operator/classes'),
+        api.get('/operator/subjects'),
       ]);
+      setSubjects(subjectRes.data);
       setSchedules(scheduleRes.data);
       setTeachers((teacherRes.data as TeacherOption[]).filter((t) => t.isActive));
       setClasses(classRes.data);
@@ -157,6 +168,7 @@ export default function ScheduleManager() {
       startTime: row.startTime,
       endTime: row.endTime,
       title: row.title,
+      subjectId: row.subjectId ? String(row.subjectId) : '',
       room: row.room || '',
       classId: row.classId ? String(row.classId) : '',
       teacherUserId: row.teacherUserId ? String(row.teacherUserId) : '',
@@ -169,8 +181,38 @@ export default function ScheduleManager() {
     setFormOpen(true);
   }
 
+  function selectSubject(subjectId: string) {
+    const previous = subjects.find((item) => String(item.id) === form.subjectId);
+    const next = subjects.find((item) => String(item.id) === subjectId);
+    // Judul mengikuti nama mapel kecuali Operator sudah menuliskan judul/materi khusus.
+    const keepTitle = form.title && form.title !== previous?.name;
+    setForm({ ...form, subjectId, title: keepTitle ? form.title : next?.name || '' });
+  }
+
+  async function addSubject() {
+    const name = newSubject.trim();
+    if (name.length < 2) return notify('Nama mapel terlalu pendek', 'Isi minimal 2 karakter.', 'error');
+    setAddingSubject(true);
+    try {
+      const response = await api.post('/operator/subjects', { name });
+      const created: SubjectOption = response.data;
+      setSubjects((current) => (current.some((item) => item.id === created.id) ? current : [...current, created].sort((a, b) => a.name.localeCompare(b.name, 'id'))));
+      setForm((current) => ({ ...current, subjectId: String(created.id), title: current.title || created.name }));
+      setNewSubject('');
+      notify('Mata pelajaran tersedia', `"${created.name}" dipilih untuk jadwal ini.`);
+    } catch (error: any) {
+      notify('Gagal menambah mapel', error.response?.data?.error || 'Coba lagi.', 'error');
+    } finally {
+      setAddingSubject(false);
+    }
+  }
+
   async function saveSchedule(event: FormEvent) {
     event.preventDefault();
+    if (form.scheduleType === 'teaching' && !form.subjectId && !form.title.trim()) {
+      notify('Mata pelajaran belum dipilih', 'Pilih mata pelajaran untuk jadwal mengajar.', 'error');
+      return;
+    }
     setSaving(true);
     try {
       const payload = {
@@ -180,6 +222,7 @@ export default function ScheduleManager() {
         startTime: form.startTime,
         endTime: form.endTime,
         title: form.title,
+        subjectId: form.scheduleType === 'teaching' && form.subjectId ? Number(form.subjectId) : null,
         room: form.room || null,
         classId: form.scheduleType === 'teaching' && form.classId ? Number(form.classId) : null,
         teacherUserId:
@@ -393,6 +436,9 @@ export default function ScheduleManager() {
                     </div>
 
                     <h3 className="font-display text-lg font-bold text-[#1e3a8a]">{row.title}</h3>
+                    {!isMeeting && (row.subject
+                      ? row.subject.name !== row.title && <p className="text-xs font-semibold text-[#2563eb]">Mata pelajaran: {row.subject.name}</p>
+                      : <p className="text-xs font-semibold text-amber-700">Belum ditautkan ke mata pelajaran — edit jadwal untuk memilih mapel.</p>)}
 
                     <div className="flex flex-wrap items-center gap-3 text-xs text-[#475569]">
                       {isMeeting ? (
@@ -560,13 +606,43 @@ export default function ScheduleManager() {
                 </label>
               </div>
 
+              {form.scheduleType === 'teaching' && (
+                <div className="border border-[#e2e8f0] bg-[#f8fafc] p-3">
+                  <label className="block text-sm font-semibold text-[#334155]">
+                    Mata pelajaran <span className="text-rose-600">*</span>
+                    <select
+                      value={form.subjectId}
+                      onChange={(e) => selectSubject(e.target.value)}
+                      className="mt-1.5 w-full border border-[#cbd5e1] bg-white px-3 py-2.5 text-sm font-normal outline-none focus:border-[#2563eb]"
+                    >
+                      <option value="">— Pilih mata pelajaran —</option>
+                      {subjects.map((subject) => <option key={subject.id} value={subject.id}>{subject.name}</option>)}
+                    </select>
+                  </label>
+                  <div className="mt-2 flex flex-col gap-2 sm:flex-row">
+                    <input
+                      value={newSubject}
+                      maxLength={150}
+                      onChange={(e) => setNewSubject(e.target.value)}
+                      onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); void addSubject(); } }}
+                      placeholder="Mapel belum ada? Ketik nama mapel baru"
+                      className="min-w-0 flex-1 border border-[#cbd5e1] bg-white px-3 py-2 text-xs outline-none focus:border-[#2563eb]"
+                    />
+                    <button type="button" disabled={addingSubject} onClick={() => void addSubject()} className="border border-blue-200 bg-white px-3 py-2 text-xs font-bold text-[#2563eb] hover:bg-blue-50 disabled:opacity-50">
+                      {addingSubject ? 'Menambah...' : '+ Tambah mapel'}
+                    </button>
+                  </div>
+                  <p className="mt-2 text-xs text-[#64748b]">Guru pengajar dapat mengisi absensi mata pelajaran untuk jadwal ini, terpisah dari absensi harian Wali Kelas.</p>
+                </div>
+              )}
+
               <label className="block text-sm font-semibold text-[#334155]">
-                {form.scheduleType === 'meeting' ? 'Judul Rapat / Kegiatan' : 'Mata Pelajaran / Materi'} <span className="text-rose-600">*</span>
+                {form.scheduleType === 'meeting' ? 'Judul Rapat / Kegiatan' : 'Judul / Materi (opsional)'} {form.scheduleType === 'meeting' && <span className="text-rose-600">*</span>}
                 <input
-                  required
+                  required={form.scheduleType === 'meeting'}
                   value={form.title}
                   onChange={(e) => setForm({ ...form, title: e.target.value })}
-                  placeholder={form.scheduleType === 'meeting' ? 'Contoh: Rapat Evaluasi Bulanan Guru' : 'Contoh: Matematika / Tematik'}
+                  placeholder={form.scheduleType === 'meeting' ? 'Contoh: Rapat Evaluasi Bulanan Guru' : 'Kosongkan untuk memakai nama mata pelajaran'}
                   className="mt-1.5 w-full border border-[#cbd5e1] px-3 py-2.5 text-sm font-normal outline-none focus:border-[#2563eb]"
                 />
               </label>

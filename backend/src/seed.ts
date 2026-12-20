@@ -1,16 +1,6 @@
-import { PrismaMariaDb } from '@prisma/adapter-mariadb';
-import { PrismaClient } from '@prisma/client';
+import prisma from './lib/prisma';
 import bcrypt from 'bcryptjs';
 
-const adapter = new PrismaMariaDb({
-  host: 'localhost',
-  port: 3306,
-  user: 'root',
-  password: '',
-  database: 'capsgo',
-});
-
-const prisma = new PrismaClient({ adapter });
 
 const VISION =
   'Terwujudnya siswa yang cerdas, terampil, berkarakter, berakhlak, serta berwawasan lingkungan dengan berlandaskan iman dan taqwa.';
