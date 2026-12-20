@@ -31,7 +31,7 @@ authRouter.post('/login', loginLimiter, async (req, res) => {
     const { login, password } = loginSchema.parse(req.body);
     const isEmail = login.includes('@');
     const user = await prisma.user.findFirst({
-      where: isEmail ? { email: login } : { username: login },
+      where: isEmail ? { email: { equals: login, mode: 'insensitive' } } : { username: { equals: login, mode: 'insensitive' } },
     });
 
     if (!user || !(await bcrypt.compare(password, user.password))) {

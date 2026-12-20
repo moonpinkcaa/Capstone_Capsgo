@@ -37,7 +37,7 @@ async function main() {
 
   for (const { table, column } of TARGETS) {
     const rows = await prisma.$queryRawUnsafe<{ id: number; value: string }[]>(
-      `SELECT id, \`${column}\` AS value FROM \`${table}\` WHERE \`${column}\` LIKE ?`,
+      `SELECT id, "${column}" AS value FROM "${table}" WHERE "${column}" LIKE $1`,
       `${PREFIX}%`,
     );
     for (const row of rows) {
@@ -68,7 +68,7 @@ async function main() {
       }
       console.log(`  ${table}.${column} id=${row.id}: ${row.value} -> ${url}`);
       if (!dryRun) {
-        await prisma.$executeRawUnsafe(`UPDATE \`${table}\` SET \`${column}\` = ? WHERE id = ?`, url, row.id);
+        await prisma.$executeRawUnsafe(`UPDATE "${table}" SET "${column}" = $1 WHERE id = $2`, url, row.id);
       }
       changed++;
     }
