@@ -1,29 +1,32 @@
+import { lazy, Suspense } from 'react';
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 import { AuthProvider, useAuth } from './lib/auth';
 import PublicLayout from './layouts/PublicLayout';
 import OperatorLayout from './layouts/OperatorLayout';
 import GuruLayout from './layouts/GuruLayout';
 import Home from './pages/public/Home';
-import SchoolProfile from './pages/public/SchoolProfile';
-import Teachers from './pages/public/Teachers';
-import Facilities from './pages/public/Facilities';
-import Extracurriculars from './pages/public/Extracurriculars';
-import Events from './pages/public/Events';
-import Achievements from './pages/public/Achievements';
-import Contact from './pages/public/Contact';
-import Login from './pages/auth/Login';
-import AccountRecovery from './pages/auth/AccountRecovery';
-import OperatorDashboard from './pages/operator/Dashboard';
-import OperatorContentManager from './pages/operator/ContentManager';
-import OperatorSchoolProfile from './pages/operator/SchoolProfileEditor';
-import OperatorTeacherAccounts from './pages/operator/TeacherAccounts';
-import OperatorClassManager from './pages/operator/ClassManager';
-import OperatorScheduleManager from './pages/operator/ScheduleManager';
-import OperatorAccounts from './pages/operator/OperatorAccounts';
-import GuruDashboard from './pages/guru/Dashboard';
-import GuruSchedule from './pages/guru/Schedule';
-import GuruClasses from './pages/guru/Classes';
-import GuruAttendance from './pages/guru/Attendance';
+
+// Halaman selain beranda dimuat saat dibuka, agar unduhan awal website lebih kecil & cepat.
+const SchoolProfile = lazy(() => import('./pages/public/SchoolProfile'));
+const Teachers = lazy(() => import('./pages/public/Teachers'));
+const Facilities = lazy(() => import('./pages/public/Facilities'));
+const Extracurriculars = lazy(() => import('./pages/public/Extracurriculars'));
+const Events = lazy(() => import('./pages/public/Events'));
+const Achievements = lazy(() => import('./pages/public/Achievements'));
+const Contact = lazy(() => import('./pages/public/Contact'));
+const Login = lazy(() => import('./pages/auth/Login'));
+const AccountRecovery = lazy(() => import('./pages/auth/AccountRecovery'));
+const OperatorDashboard = lazy(() => import('./pages/operator/Dashboard'));
+const OperatorContentManager = lazy(() => import('./pages/operator/ContentManager'));
+const OperatorSchoolProfile = lazy(() => import('./pages/operator/SchoolProfileEditor'));
+const OperatorTeacherAccounts = lazy(() => import('./pages/operator/TeacherAccounts'));
+const OperatorClassManager = lazy(() => import('./pages/operator/ClassManager'));
+const OperatorScheduleManager = lazy(() => import('./pages/operator/ScheduleManager'));
+const OperatorAccounts = lazy(() => import('./pages/operator/OperatorAccounts'));
+const GuruDashboard = lazy(() => import('./pages/guru/Dashboard'));
+const GuruSchedule = lazy(() => import('./pages/guru/Schedule'));
+const GuruClasses = lazy(() => import('./pages/guru/Classes'));
+const GuruAttendance = lazy(() => import('./pages/guru/Attendance'));
 
 function ProtectedRoute({ children, role }: { children: React.ReactNode; role: string }) {
   const { user, loading } = useAuth();
@@ -37,6 +40,7 @@ function AppRoutes() {
   const { loading } = useAuth();
 
   return (
+    <Suspense fallback={<div className="flex min-h-screen items-center justify-center text-slate-400">Memuat...</div>}>
     <Routes>
       <Route element={<PublicLayout />}>
         <Route path="/" element={<Home />} />
@@ -77,6 +81,7 @@ function AppRoutes() {
         <Route path="absensi" element={<GuruAttendance />} />
       </Route>
     </Routes>
+    </Suspense>
   );
 }
 

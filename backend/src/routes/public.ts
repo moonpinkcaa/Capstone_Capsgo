@@ -3,6 +3,13 @@ import prisma from '../lib/prisma';
 
 export const publicRouter = Router();
 
+// Data publik jarang berubah: simpan di CDN Vercel 60 detik dan sajikan versi lama sambil memperbarui di belakang.
+// Pengunjung tidak menunggu server/database "bangun"; perubahan dari operator tampil paling lambat ~1 menit.
+publicRouter.use((req, res, next) => {
+  if (req.method === 'GET') res.set('Cache-Control', 'public, max-age=0, s-maxage=60, stale-while-revalidate=86400');
+  next();
+});
+
 type InstagramMedia = {
   id: string;
   caption?: string;

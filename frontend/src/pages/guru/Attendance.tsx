@@ -41,6 +41,39 @@ function monthLabel(month: string) {
   return `${monthNames[monthIndex - 1]} ${year}`;
 }
 
+function summarizeStudents(students: Student[], sessions: ReportSession[]): StudentSummary[] {
+  const byId = new Map<number, StudentSummary>();
+  for (const student of students) {
+    byId.set(student.id, { ...student, className: student.className || '—', counts: { present: 0, permission: 0, sick: 0, absent: 0 }, history: [], total: 0 });
+  }
+  for (const session of sessions) {
+    for (const record of session.records) {
+      const student = byId.get(record.student.id);
+      if (!student) continue;
+      student.counts[record.status] += 1;
+      student.total += 1;
+      student.history.push({
+        session,
+        date: dateKey(session.attendanceDate),
+        className: session.schoolClass.className,
+        label: sessionDisplayLabel(session),
+        status: record.status,
+      });
+    }
+  }
+  return [...byId.values()].sort((a, b) => a.fullName.localeCompare(b.fullName, 'id'));
+}
+
+function countStatuses(sessions: ReportSession[]) {
+  const counts: Record<AttendanceStatus, number> = { present: 0, permission: 0, sick: 0, absent: 0 };
+  for (const session of sessions) for (const record of session.records) counts[record.status] += 1;
+  return { counts, total: counts.present + counts.permission + counts.sick + counts.absent };
+}
+
+function percent(part: number, total: number) {
+  return total ? `${Math.round((part / total) * 100)}%` : '—';
+}
+
 function shiftMonth(month: string, delta: number) {
   const [year, monthIndex] = month.split('-').map(Number);
   const date = new Date(Date.UTC(year, monthIndex - 1 + delta, 1));
@@ -113,6 +146,8 @@ export default function GuruAttendance() {
   const [loadingReport, setLoadingReport] = useState(false);
   const [reportError, setReportError] = useState('');
   const [availableMonths, setAvailableMonths] = useState<MonthSummary[]>([]);
+  const [exportMenuOpen, setExportMenuOpen] = useState(false);
+  const [exportingAll, setExportingAll] = useState(false);
   const [toast, setToast] = useState<ToastMessage | null>(null);
   const notify = (title: string, message: string, type: ToastMessage['type'] = 'success') => setToast({ id: Date.now(), title, message, type });
 
@@ -230,28 +265,7 @@ export default function GuruAttendance() {
     return { counts, total };
   }, [reportSessions]);
 
-  const studentSummaries = useMemo(() => {
-    const byId = new Map<number, StudentSummary>();
-    for (const student of reportStudents) {
-      byId.set(student.id, { ...student, className: student.className || '—', counts: { present: 0, permission: 0, sick: 0, absent: 0 }, history: [], total: 0 });
-    }
-    for (const session of reportSessions) {
-      for (const record of session.records) {
-        const student = byId.get(record.student.id);
-        if (!student) continue;
-        student.counts[record.status] += 1;
-        student.total += 1;
-        student.history.push({
-          session,
-          date: dateKey(session.attendanceDate),
-          className: session.schoolClass.className,
-          label: sessionDisplayLabel(session),
-          status: record.status,
-        });
-      }
-    }
-    return [...byId.values()].sort((a, b) => a.fullName.localeCompare(b.fullName, 'id'));
-  }, [reportStudents, reportSessions]);
+  const studentSummaries = useMemo(() => summarizeStudents(reportStudents, reportSessions), [reportStudents, reportSessions]);
 
   const flaggedStudents = studentSummaries.filter((student) => student.counts.absent >= 4).sort((a, b) => b.counts.absent - a.counts.absent);
   const visibleStudents = studentSummaries.filter((student) => `${student.fullName} ${student.studentNumber || ''} ${student.className}`.toLocaleLowerCase().includes(studentSearch.toLocaleLowerCase()));
@@ -427,6 +441,96 @@ export default function GuruAttendance() {
     notify('Excel berhasil diunduh', `Rekap ${periodLabel.toLocaleLowerCase()} untuk ${classLabel} dan rincian siswa sudah diekspor.`);
   }
 
+  // Satu file Excel berisi semua bulan yang punya data: sheet ringkasan, total per siswa, lalu satu sheet per bulan.
+  async function exportAllMonths() {
+    const months = [...availableMonths].map((item) => item.month).sort();
+    if (!months.length) {
+      notify('Belum ada data', `Belum ada absensi ${mode === 'daily' ? 'harian' : 'mata pelajaran'} yang tersimpan untuk diekspor.`, 'error');
+      return;
+    }
+    setExportingAll(true);
+    try {
+      const filter = mode === 'daily' ? { type: mode, classId: reportClassId } : { type: mode, scheduleId: reportScheduleId };
+      const reports = await Promise.all(months.map(async (month) => {
+        const response = await api.get('/guru/attendance/report', { params: { period: 'monthly', month, ...filter } });
+        return { month, sessions: response.data.sessions as ReportSession[], students: response.data.students as Student[] };
+      }));
+
+      const reportSchedule = schedules.find((item) => String(item.id) === reportScheduleId);
+      const classLabel = mode === 'daily'
+        ? homeroomClasses.find((item) => String(item.id) === reportClassId)?.className || 'Semua kelas perwalian'
+        : reportSchedule ? scheduleLabel(reportSchedule) : 'Semua jadwal mengajar';
+      const unitLabel = mode === 'daily' ? 'Jumlah hari' : 'Jumlah pertemuan';
+      const header = (labels: string[]) => labels.map((value) => ({ value, style: 'header' as const }));
+      const studentHeader = header(['NIS', 'Nama siswa', 'Kelas', 'Hadir', 'Izin', 'Sakit', 'Alpa/Bolos', 'Total catatan', 'Persentase hadir']);
+      const studentRow = (student: StudentSummary): import('../../lib/xlsxExport').WorkbookCell[] => [
+        { value: student.studentNumber || '', style: 'dataLeft' },
+        { value: student.fullName, style: 'dataLeft' },
+        student.className,
+        student.counts.present,
+        student.counts.permission,
+        student.counts.sick,
+        student.counts.absent,
+        student.total,
+        percent(student.counts.present, student.total),
+      ];
+
+      const allSessions = reports.flatMap((report) => report.sessions);
+      const allStudents = [...new Map(reports.flatMap((report) => report.students).map((student) => [student.id, student])).values()];
+      const grand = countStatuses(allSessions);
+      const overviewRows: import('../../lib/xlsxExport').WorkbookCell[][] = [
+        [{ value: mode === 'daily' ? 'REKAP ABSENSI HARIAN SISWA - SEMUA BULAN' : 'REKAP ABSENSI MATA PELAJARAN - SEMUA BULAN', style: 'title' }],
+        [{ value: 'Jenis absensi', style: 'label' }, mode === 'daily' ? 'Harian (Wali Kelas)' : 'Mata pelajaran (berdasarkan jadwal)'],
+        [{ value: mode === 'daily' ? 'Kelas' : 'Jadwal', style: 'label' }, classLabel],
+        [{ value: 'Rentang bulan', style: 'label' }, months.length > 1 ? `${monthLabel(months[0])} - ${monthLabel(months[months.length - 1])}` : monthLabel(months[0])],
+        [],
+        header(['Bulan', unitLabel, 'Hadir', 'Izin', 'Sakit', 'Alpa/Bolos', 'Total catatan', 'Persentase hadir']),
+        ...reports.map((report) => {
+          const { counts, total } = countStatuses(report.sessions);
+          return [{ value: monthLabel(report.month), style: 'dataLeft' as const }, report.sessions.length, counts.present, counts.permission, counts.sick, counts.absent, total, percent(counts.present, total)];
+        }),
+        ['TOTAL', allSessions.length, grand.counts.present, grand.counts.permission, grand.counts.sick, grand.counts.absent, grand.total, percent(grand.counts.present, grand.total)].map((value) => ({ value, style: 'subheader' as const })),
+      ];
+
+      const monthSheets = reports.map((report) => {
+        const summaries = summarizeStudents(report.students, report.sessions);
+        const { counts, total } = countStatuses(report.sessions);
+        const rows: import('../../lib/xlsxExport').WorkbookCell[][] = [
+          [{ value: `${mode === 'daily' ? 'Absensi Harian' : 'Absensi Mapel'} - ${monthLabel(report.month)} - ${classLabel}`, style: 'title' }],
+          [{ value: unitLabel, style: 'label' }, report.sessions.length, { value: 'Hadir', style: 'label' }, counts.present, { value: 'Izin', style: 'label' }, counts.permission],
+          [{ value: 'Total catatan', style: 'label' }, total, { value: 'Sakit', style: 'label' }, counts.sick, { value: 'Alpa/Bolos', style: 'label' }, counts.absent],
+          [],
+          [{ value: 'Rekap per siswa', style: 'subheader' }],
+          studentHeader,
+          ...summaries.map(studentRow),
+          [],
+          [{ value: 'Riwayat per tanggal', style: 'subheader' }],
+          header(['Tanggal', 'Kelas', mode === 'daily' ? 'Sesi' : 'Mata pelajaran', 'NIS', 'Nama siswa', 'Status']),
+          ...report.sessions.flatMap((session) => session.records.map((record): import('../../lib/xlsxExport').WorkbookCell[] => [
+            dateLabel(dateKey(session.attendanceDate), { day: 'numeric', month: 'long', year: 'numeric' }),
+            session.schoolClass.className,
+            sessionDisplayLabel(session),
+            record.student.studentNumber || '',
+            { value: record.student.fullName, style: 'dataLeft' },
+            statusLabels[record.status],
+          ])),
+        ];
+        return { name: monthLabel(report.month), rows, defaultStyle: 'data' as const, mergeRows: [0] };
+      });
+
+      downloadXlsx([
+        { name: 'Ringkasan', rows: overviewRows, defaultStyle: 'data', mergeRows: [0] },
+        { name: 'Per Siswa (Semua)', rows: [studentHeader, ...summarizeStudents(allStudents, allSessions).map(studentRow)], defaultStyle: 'data', freezeRows: 1 },
+        ...monthSheets,
+      ], `rekap-absensi-${mode === 'daily' ? 'harian' : 'mapel'}-semua-bulan-${classLabel.toLocaleLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 60)}.xlsx`);
+      notify('Excel berhasil diunduh', `${months.length} bulan (${monthLabel(months[0])} - ${monthLabel(months[months.length - 1])}) dalam satu file, satu sheet per bulan.`);
+    } catch (error: any) {
+      notify('Gagal mengekspor', error.response?.data?.error || 'Periksa koneksi lalu coba lagi.', 'error');
+    } finally {
+      setExportingAll(false);
+    }
+  }
+
   return <div className="mx-auto max-w-7xl space-y-7">
     <Toast toast={toast} onClose={() => setToast(null)} />
     <section ref={editorRef} className="border border-[#cbd5e1] bg-white p-5 shadow-sm">
@@ -462,7 +566,7 @@ export default function GuruAttendance() {
       </section>
     </>}
 
-    <section className="overflow-hidden border border-[#cbd5e1] bg-white shadow-sm"><header className="flex flex-col justify-between gap-4 border-b border-[#e2e8f0] p-5 lg:flex-row lg:items-center"><div><h2 className="font-display text-lg font-bold text-[#1e3a8a]">{mode === 'daily' ? 'Rekap absensi harian' : 'Rekap absensi mata pelajaran'}</h2><p className="mt-1 text-sm text-[#64748b]">{mode === 'daily' ? 'Riwayat absensi harian kelas perwalian Anda.' : 'Riwayat absensi per pertemuan mata pelajaran yang Anda ajar.'} Pilih <strong>Bulanan</strong> untuk melihat riwayat per bulan & tahun.</p></div><div className="flex flex-wrap gap-2">{mode === 'daily' ? <select aria-label="Pilih kelas untuk rekap" value={reportClassId} onChange={(event) => setReportClassId(event.target.value)} className="border border-[#cbd5e1] bg-white px-2 py-2 text-xs text-[#334155]"><option value="all">Semua kelas perwalian</option>{homeroomClasses.map((schoolClass) => <option key={schoolClass.id} value={schoolClass.id}>{schoolClass.className}</option>)}</select> : <select aria-label="Pilih jadwal untuk rekap" value={reportScheduleId} onChange={(event) => setReportScheduleId(event.target.value)} className="max-w-full border border-[#cbd5e1] bg-white px-2 py-2 text-xs text-[#334155] sm:max-w-xs"><option value="all">Semua jadwal mengajar</option>{schedules.map((item) => <option key={item.id} value={item.id}>{scheduleLabel(item)}</option>)}</select>}{(['daily', 'weekly', 'monthly'] as Period[]).map((item) => <button key={item} onClick={() => setPeriod(item)} className={`px-3 py-2 text-xs font-bold ${period === item ? 'bg-[#2563eb] text-white' : 'bg-[#f1f5f9] text-[#475569] hover:bg-[#dbeafe]'}`}>{item === 'daily' ? 'Harian' : item === 'weekly' ? 'Mingguan' : 'Bulanan'}</button>)}{period === 'monthly' ? <div className="flex items-stretch gap-1"><button type="button" aria-label="Bulan sebelumnya" onClick={() => selectReportMonth(shiftMonth(reportMonth, -1))} className="border border-[#cbd5e1] px-2 text-[#475569] hover:bg-[#f1f5f9]"><span className="material-symbols-outlined text-base">chevron_left</span></button><select aria-label="Pilih bulan rekap" value={reportMonth.slice(5, 7)} onChange={(event) => selectReportMonth(`${reportMonth.slice(0, 4)}-${event.target.value}`)} className="border border-[#cbd5e1] bg-white px-2 py-2 text-xs text-[#334155]">{monthNames.map((name, index) => { const value = String(index + 1).padStart(2, '0'); return <option key={value} value={value} disabled={`${reportMonth.slice(0, 4)}-${value}` > currentMonth}>{name}</option>; })}</select><select aria-label="Pilih tahun rekap" value={reportMonth.slice(0, 4)} onChange={(event) => { const candidate = `${event.target.value}-${reportMonth.slice(5, 7)}`; selectReportMonth(candidate > currentMonth ? currentMonth : candidate); }} className="border border-[#cbd5e1] bg-white px-2 py-2 text-xs text-[#334155]">{yearOptions.map((year) => <option key={year} value={year}>{year}</option>)}</select><button type="button" aria-label="Bulan berikutnya" disabled={reportMonth >= currentMonth} onClick={() => selectReportMonth(shiftMonth(reportMonth, 1))} className="border border-[#cbd5e1] px-2 text-[#475569] hover:bg-[#f1f5f9] disabled:opacity-40"><span className="material-symbols-outlined text-base">chevron_right</span></button></div> : <input aria-label="Tanggal acuan rekap" type="date" max={todayString()} value={reportDate} onChange={(event) => setReportDate(event.target.value)} className="border border-[#cbd5e1] px-2 py-2 text-xs text-[#334155]" />}<button onClick={exportReport} disabled={loadingReport} className="inline-flex items-center justify-center gap-1.5 bg-[#2563eb] px-3 py-2 text-xs font-bold text-white transition hover:bg-[#1d4ed8] disabled:opacity-50"><span className="material-symbols-outlined text-base">download</span>Unduh Excel</button></div></header>
+    <section className="overflow-hidden border border-[#cbd5e1] bg-white shadow-sm"><header className="flex flex-col justify-between gap-4 border-b border-[#e2e8f0] p-5 lg:flex-row lg:items-center"><div><h2 className="font-display text-lg font-bold text-[#1e3a8a]">{mode === 'daily' ? 'Rekap absensi harian' : 'Rekap absensi mata pelajaran'}</h2><p className="mt-1 text-sm text-[#64748b]">{mode === 'daily' ? 'Riwayat absensi harian kelas perwalian Anda.' : 'Riwayat absensi per pertemuan mata pelajaran yang Anda ajar.'} Pilih <strong>Bulanan</strong> untuk melihat riwayat per bulan & tahun.</p></div><div className="flex flex-wrap gap-2">{mode === 'daily' ? <select aria-label="Pilih kelas untuk rekap" value={reportClassId} onChange={(event) => setReportClassId(event.target.value)} className="border border-[#cbd5e1] bg-white px-2 py-2 text-xs text-[#334155]"><option value="all">Semua kelas perwalian</option>{homeroomClasses.map((schoolClass) => <option key={schoolClass.id} value={schoolClass.id}>{schoolClass.className}</option>)}</select> : <select aria-label="Pilih jadwal untuk rekap" value={reportScheduleId} onChange={(event) => setReportScheduleId(event.target.value)} className="max-w-full border border-[#cbd5e1] bg-white px-2 py-2 text-xs text-[#334155] sm:max-w-xs"><option value="all">Semua jadwal mengajar</option>{schedules.map((item) => <option key={item.id} value={item.id}>{scheduleLabel(item)}</option>)}</select>}{(['daily', 'weekly', 'monthly'] as Period[]).map((item) => <button key={item} onClick={() => setPeriod(item)} className={`px-3 py-2 text-xs font-bold ${period === item ? 'bg-[#2563eb] text-white' : 'bg-[#f1f5f9] text-[#475569] hover:bg-[#dbeafe]'}`}>{item === 'daily' ? 'Harian' : item === 'weekly' ? 'Mingguan' : 'Bulanan'}</button>)}{period === 'monthly' ? <div className="flex items-stretch gap-1"><button type="button" aria-label="Bulan sebelumnya" onClick={() => selectReportMonth(shiftMonth(reportMonth, -1))} className="border border-[#cbd5e1] px-2 text-[#475569] hover:bg-[#f1f5f9]"><span className="material-symbols-outlined text-base">chevron_left</span></button><select aria-label="Pilih bulan rekap" value={reportMonth.slice(5, 7)} onChange={(event) => selectReportMonth(`${reportMonth.slice(0, 4)}-${event.target.value}`)} className="border border-[#cbd5e1] bg-white px-2 py-2 text-xs text-[#334155]">{monthNames.map((name, index) => { const value = String(index + 1).padStart(2, '0'); return <option key={value} value={value} disabled={`${reportMonth.slice(0, 4)}-${value}` > currentMonth}>{name}</option>; })}</select><select aria-label="Pilih tahun rekap" value={reportMonth.slice(0, 4)} onChange={(event) => { const candidate = `${event.target.value}-${reportMonth.slice(5, 7)}`; selectReportMonth(candidate > currentMonth ? currentMonth : candidate); }} className="border border-[#cbd5e1] bg-white px-2 py-2 text-xs text-[#334155]">{yearOptions.map((year) => <option key={year} value={year}>{year}</option>)}</select><button type="button" aria-label="Bulan berikutnya" disabled={reportMonth >= currentMonth} onClick={() => selectReportMonth(shiftMonth(reportMonth, 1))} className="border border-[#cbd5e1] px-2 text-[#475569] hover:bg-[#f1f5f9] disabled:opacity-40"><span className="material-symbols-outlined text-base">chevron_right</span></button></div> : <input aria-label="Tanggal acuan rekap" type="date" max={todayString()} value={reportDate} onChange={(event) => setReportDate(event.target.value)} className="border border-[#cbd5e1] px-2 py-2 text-xs text-[#334155]" />}<div className="relative"><button type="button" onClick={() => setExportMenuOpen((open) => !open)} disabled={loadingReport || exportingAll} aria-haspopup="menu" aria-expanded={exportMenuOpen} className="inline-flex h-full items-center justify-center gap-1.5 bg-[#2563eb] px-3 py-2 text-xs font-bold text-white transition hover:bg-[#1d4ed8] disabled:opacity-50"><span className="material-symbols-outlined text-base">download</span>{exportingAll ? 'Menyiapkan Excel...' : 'Unduh Excel'}<span className="material-symbols-outlined text-base">expand_more</span></button>{exportMenuOpen && <><button type="button" aria-label="Tutup pilihan unduh" className="fixed inset-0 z-10 cursor-default" onClick={() => setExportMenuOpen(false)} /><div role="menu" className="absolute right-0 z-20 mt-1 w-72 border border-[#cbd5e1] bg-white text-left shadow-lg"><button type="button" role="menuitem" onClick={() => { setExportMenuOpen(false); exportReport(); }} className="flex w-full items-start gap-2 px-3 py-2.5 hover:bg-[#eff6ff]"><span className="material-symbols-outlined text-base text-[#2563eb]">calendar_month</span><span><strong className="block text-xs text-[#1e3a8a]">{period === 'monthly' ? `Per bulan (${monthLabel(reportMonth)})` : `Periode yang ditampilkan (${period === 'daily' ? 'harian' : 'mingguan'})`}</strong><span className="block text-[11px] text-[#64748b]">Hanya rekap yang sedang tampil di layar.</span></span></button><button type="button" role="menuitem" disabled={availableMonths.length === 0} onClick={() => { setExportMenuOpen(false); void exportAllMonths(); }} className="flex w-full items-start gap-2 border-t border-[#e2e8f0] px-3 py-2.5 hover:bg-[#eff6ff] disabled:cursor-not-allowed disabled:opacity-50"><span className="material-symbols-outlined text-base text-[#2563eb]">library_books</span><span><strong className="block text-xs text-[#1e3a8a]">Semua bulan ({availableMonths.length} bulan)</strong><span className="block text-[11px] text-[#64748b]">Satu file Excel: ringkasan, total per siswa, dan satu sheet untuk tiap bulan.</span></span></button></div></>}</div></div></header>
       <div className="border-b border-[#e2e8f0] bg-[#f8fafc] px-5 py-3"><div className="flex flex-col gap-2 sm:flex-row sm:items-center"><span className="flex shrink-0 items-center gap-1.5 text-xs font-bold text-[#334155]"><span className="material-symbols-outlined text-base text-[#2563eb]">history</span>Riwayat bulan tersimpan</span>{availableMonths.length === 0 ? <span className="text-xs text-[#64748b]">Belum ada data absensi {mode === 'daily' ? 'harian' : 'mata pelajaran'} tersimpan.</span> : <div className="flex gap-1.5 overflow-x-auto pb-1 sm:pb-0">{availableMonths.map((item) => { const active = period === 'monthly' && item.month === reportMonth; return <button key={item.month} type="button" onClick={() => selectReportMonth(item.month)} aria-pressed={active} className={`shrink-0 whitespace-nowrap border px-2.5 py-1.5 text-[11px] font-bold transition ${active ? 'border-[#2563eb] bg-[#2563eb] text-white' : 'border-[#cbd5e1] bg-white text-[#334155] hover:border-[#2563eb] hover:text-[#2563eb]'}`}>{monthLabel(item.month)}<span className={`ml-1.5 font-semibold ${active ? 'text-blue-100' : 'text-[#64748b]'}`}>{item.sessions} {mode === 'daily' ? 'hari' : 'pertemuan'}</span></button>; })}</div>}</div>{period === 'monthly' && <p className="mt-2 text-xs text-[#64748b]">Menampilkan rekap <strong className="text-[#1e3a8a]">{monthLabel(reportMonth)}</strong>. Data setiap bulan tersimpan permanen dan tidak tertimpa oleh input bulan berikutnya.</p>}</div>
       {reportError ? <p role="alert" className="p-6 text-sm text-rose-700">{reportError}</p> : <div className="space-y-5 p-5">{loadingReport && <p className="text-xs text-[#64748b]">Memuat rekap...</p>}<div className="grid grid-cols-2 gap-3 lg:grid-cols-4">{statuses.map((status) => { const count = summary.counts[status.key]; const percentage = summary.total ? Math.round((count / summary.total) * 100) : 0; return <div key={status.key} className="border border-[#e2e8f0] p-4"><div className="flex items-center justify-between gap-2"><span className="text-xs font-semibold text-[#64748b]">{status.label}</span><span className="h-2.5 w-2.5" style={{ backgroundColor: status.color }} /></div><div className="mt-2 flex items-baseline gap-2"><strong className="font-display text-2xl font-bold text-[#1e3a8a]">{percentage}%</strong><span className="text-xs text-[#64748b]">{count} siswa</span></div><div className="mt-3 h-1.5 bg-[#f1f5f9]"><div className="h-full" style={{ width: `${percentage}%`, backgroundColor: status.color }} /></div></div>; })}</div>
         <div className="border border-[#e2e8f0] p-4"><div className="flex flex-col justify-between gap-1 sm:flex-row sm:items-center"><div><h3 className="text-sm font-bold text-[#334155]">Grafik persentase kehadiran</h3><p className="mt-1 text-xs text-[#64748b]">Setiap batang menunjukkan proporsi status pada tanggal tersebut.</p></div><span className="text-xs font-semibold text-[#64748b]">Total tercatat: {summary.total}</span></div><div className="mt-5 overflow-x-auto"><div className="flex h-56 min-w-max items-end gap-3 px-2 pb-1">{chartRows.map((row) => <div key={row.date} className="flex h-full w-9 shrink-0 flex-col items-center justify-end gap-2"><div className="flex h-40 w-7 flex-col-reverse overflow-hidden rounded-t-sm bg-[#f1f5f9]">{row.total > 0 && statuses.map((status) => row.counts[status.key] > 0 ? <div key={status.key} title={`${status.label}: ${Math.round((row.counts[status.key] / row.total) * 100)}%`} style={{ height: `${(row.counts[status.key] / row.total) * 100}%`, backgroundColor: status.color }} /> : null)}</div><span className="text-[10px] text-[#64748b]">{dateLabel(row.date)}</span></div>)}</div></div><div className="mt-4 flex flex-wrap gap-x-4 gap-y-2 border-t border-[#e2e8f0] pt-3">{statuses.map((status) => <span key={status.key} className="inline-flex items-center gap-1.5 text-xs text-[#64748b]"><span className="h-2.5 w-2.5" style={{ backgroundColor: status.color }} />{status.label}</span>)}</div>{summary.total === 0 && <p className="mt-3 text-center text-xs text-[#64748b]">Belum ada data pada periode ini.</p>}</div>
